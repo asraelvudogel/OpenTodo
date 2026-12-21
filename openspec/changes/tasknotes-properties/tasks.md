@@ -1,0 +1,3 @@
+- [x] Extend property synchronization and add regression coverage.
+- [x] Document supported and unsupported conversions.
+- [x] Run vault and CLI tests and build.

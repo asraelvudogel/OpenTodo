@@ -53,6 +53,22 @@ func (e *engine) build() []Op {
 			ops = append(ops, Op{ID: oid, Entity: entity, EntityID: id, Field: f, Value: raw, TS: ts, Device: e.st.Device})
 		}
 	}
+	if e.o.TaskNotesOnly {
+		var head, tasks, children, edges []Op
+		for _, op := range ops {
+			switch {
+			case op.Entity == "project" || op.Entity == "label":
+				head = append(head, op)
+			case op.Entity == "task" && (op.Field == "parent_id" || op.Field == "blocked_by"):
+				edges = append(edges, op)
+			case op.Entity == "task":
+				tasks = append(tasks, op)
+			default:
+				children = append(children, op)
+			}
+		}
+		ops = append(append(append(head, tasks...), edges...), children...)
+	}
 	return ops
 }
 

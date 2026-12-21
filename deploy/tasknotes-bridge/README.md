@@ -1,4 +1,4 @@
-# OpenTodo TaskNotes Bridge — v0.1.1 (experimental)
+# OpenTodo TaskNotes Bridge — v0.1.2 (experimental)
 
 AGPL-3.0; based on OpenTodo upstream. The server and mobile app remain unchanged.
 This is a pre-release: use a disposable Vault and test account first.
@@ -8,7 +8,7 @@ This is a pre-release: use a disposable Vault and test account first.
 1. From the fork: `cd deploy/tasknotes-bridge; cp .env.example .env; chmod 600 .env`.
    Set the public HTTPS address and random setup token. If Zoraxy runs elsewhere,
    set OPENTODO_BIND to the Docker host's LAN IP and firewall the port so only
-   Zoraxy can connect. Forward the URL to port 8080 with HTTPS and WebSocket support.
+   Zoraxy can connect. Forward the URL to OPENTODO_PORT (default 8080; e.g. 8082) with HTTPS and WebSocket support.
 2. Run `docker compose up -d opentodo`. Create the first account, then make a **full**
    API token in OpenTodo Settings. Connect the Android app to the same HTTPS URL.
    Set OPENTODO_TOKEN in .env. Do not share the token.
@@ -40,16 +40,76 @@ the deadline, which by itself does not necessarily create a calendar event.
 Removing a calendar event **undates** the task in native OpenTodo calendar
 sync, rather than deleting the task. This integration is not modified here.
 
-The engine reads and writes titles, status (completed/open), priority, schedule,
-deadline, existing project links, labels, contexts, estimate, description,
-supported recurrence rules and time entries using upstream code. Unmapped YAML
-and existing paths are retained. New files use a sanitized title and an ID-derived suffix only for collisions. Project links match existing OpenTodo
-project names/layout; this bridge does not create project files or synchronize
-arbitrary Obsidian project notes. Notes explicitly archived in TaskNotes and unsupported recurrence
-records follow upstream limitations; completed occurrence records live in the
-parent note's completed instances. Arbitrary custom properties, hierarchy,
-dependencies, unsupported recurrences and time zones are not fully mapped.
-The native calendar has its own time window and filters.
+## Property mapping (0.1.2)
+
+The implementation is based on the TaskNotes [model](https://tasknotes.dev/developers/specification/02-model-and-mapping/),
+[task management](https://tasknotes.dev/obsidian/features/task-management/) and
+[reminder schema](https://tasknotes.dev/obsidian/features/reminders/); native OpenTodo
+fields are verified against `internal/sync/ops.go`, the CLI and client code.
+The table distinguishes native, translated, and preserved-only fields.
+
+| TaskNotes role | OpenTodo / bridge direction | Limits |
+| --- | --- | --- |
+| title | Native task title, both | Filename fallback; existing paths are retained, no automatic file rename |
+| Markdown body | Native description, both | Simple wiki links converted as described below; inline/fenced code and embeds retained |
+| status | Native completion + `status/<value>` label, both | Default open and first completed status use native completion alone; compatible custom label wins; conflicting/unknown labels retain note status and warn |
+| priority | Native 1–4, both | Upstream weight mapping is many-to-one when config has extra levels; unchanged original priority stays in YAML |
+| scheduled | Native due (calendar/do-on), both | Date or floating minute precision; input timezone/sub-minute precision preserved-only rather than silently discarded |
+| due | Native deadline, both | Date precision; deadline time cannot drive native calendar |
+| tags | Native labels, both | Ordinary reserved-prefix tags escaped as `tag/<original>`; labels are case-insensitive slugs |
+| contexts | `context/<name>` labels, both | Spaces/Unicode encoded in names, existing spelling retained; do not use reserved prefixes for unrelated OpenTodo labels |
+| projects | First non-task reference is a native project, both | Creates missing project by reference target (including path); distinct names preferred; preexisting 0.1.1 basename bindings are retained. Secondary references become `project/<encoded-target>` labels; original links retained when matching. Never creates/renames/deletes arbitrary project notes outside Tasks. Native project rename is not a Vault-wide file rename |
+| subtasks | Task reference in projects → native parent_id, both | Exactly one unambiguous in-folder parent; children inherit its project; cross-project or multiple parents aren't reduced |
+| blockedBy | Native blocked_by, both | Only unambiguous finish-to-start records without nonzero gap; other relation types, unknown records and missing targets preserved |
+| blocking | Derived inverse from native blockers | Not independently imported; TaskNotes API derives it too. Complex/unresolved existing inverses preserved |
+| reminders | Native reminder, both | Absolute (RFC3339 or local seconds) and minute-precision relative to scheduled, ±365 days. Deadline-relative, repeating/urgent/location and unknown shapes preserved on their original side; description retained in YAML (no native message field) |
+| timeEstimate | Native estimate_minutes, both | 1–10080 minutes |
+| timeEntries | Native time_entry, both | Identity by start timestamp, author rules apply; malformed/duplicate/reversed intervals preserved, unknown flat keys kept on edits |
+| recurrence | Native recurrence, both | Only exact upstream RRULE conversions; complex DTSTART, non-Monday week start, timed UNTIL, hourly and other unsupported rules stay untouched |
+| recurrence_anchor | Native scheduled vs after completion | Exact upstream conversions only |
+| complete_instances | Native completed occurrence records | Existing upstream rules: current occurrence on import; append completed dates on export |
+| skipped_instances and materialized occurrences | Preserved-only / upstream limits | No full historical exception/materialization reconciliation |
+| dateCreated | Native created_at on creation; exported for new notes | Existing dateCreated not rewritten; RFC3339 input |
+| completedDate | Native completed_at, both | Date precision using existing upstream convention |
+| dateModified | Updated on mapped note writes | Not a server timestamp mirror |
+| archive tag | Existing TaskNotes archive handling | Archived notes stop syncing; not equivalent to deleting tasks |
+| link attachments | Native URL attachment, see below | HTTP(S) and safe Obsidian open links; no binary upload/download |
+| binary attachment, custom fields, unknown YAML | Preserved on original side | No arbitrary Vault file access, no arbitrary custom-field conversion |
+| other native fields (e.g. location, sections, assignee, energy) | Native OpenTodo-only | Not mapped to TaskNotes |
+
+OpenTodo uses only one native project and one parent per task; TaskNotes can
+reference multiple other notes. References are resolved by exact task-folder
+path (including the Vault-relative prefix when derivable from the settings URL),
+or a unique filename. Cycles, inconsistent parent projects and cross-sharing
+blockers stop the cycle before push. Unsupported fields are not flattened into
+simpler dependency or reminder objects. The existing upstream conflict policy
+for mapped fields is app-wins with the file values in a conflict report; label
+changes form one field, so simultaneous independent label changes can conflict.
+The native calendar has its own time window and filters; CalDAV is unchanged.
+
+### Wikilinks and attachments
+
+Set `OBSIDIAN_VAULT_NAME` to the exact local Vault name on each device. In
+OpenTodo Settings → Integrations → Links to other apps, allow `obsidian:open`
+(see [app links](../../docs/app-links.md)). Normal Markdown rendering only
+permits HTTP(S)/mailto, so the bridge additionally creates native link
+attachments for converted body Wikilinks on non-E2EE accounts. A link such as
+`[[Spiele/Harmonies#Spielregeln|Harmonies]]` is represented by a percent-encoded
+Obsidian URI and restored to a Wikilink on note-body export. An explicit alias
+identical to its target may be normalized. This is a conservative simple-link
+converter: code, embeds and unusual Markdown syntax are not converted.
+Obsidian must be installed locally; the bridge does not validate target notes
+outside the task folder. Native app-link opening is subject to client version
+and user settings; tested server-side, not on physical Android hardware.
+
+The reserved `opentodo-links` YAML list exposes supported native URL
+attachments not already represented in the description, and can introduce
+new link attachments. The bridge only removes derived attachments it owns
+when their source link goes away; it does not delete independently created
+native attachments merely because the YAML entry was removed. Remove those in
+OpenTodo. A deleted native link is not recreated automatically from an unchanged
+source link. No remote binary is downloaded/uploaded. Existing unknown YAML and
+non-URL values are preserved. Link attachments on E2EE accounts are not handled.
 
 The bridge directly uses WebDAV PROPFIND/GET/PUT/DELETE, without rclone or a mount.
 It stages task Markdown and settings privately in /tmp each run, does not copy
@@ -85,13 +145,30 @@ Diagnostics include HTTP method, escaped path and status without response
 bodies, cookies or credentials. If a mutation is refused, leave the
 pending journal in place; follow Recovery below.
 
-## Upgrade from 0.1.0
+## Upgrade from 0.1.0 / 0.1.1
 
 Stop the bridge, fetch the updated tasknotes-webdav branch and rebuild
 only the bridge container. Keep .env and both volumes, including any
 pending journal. First run a dry-run, then start the bridge again only
 after inspecting the result. No changes to the OpenTodo image or port
-mapping are required.
+mapping are required. Add `OBSIDIAN_VAULT_NAME=Test-Vault` (or your own name)
+to .env if you want Wikilinks. Do not copy .env.example over your existing .env.
+
+0.1.1 state is migrated in place: the original device, task IDs, file hashes and
+binding are retained. The first cycle replays the server log to acquire previously
+untracked reminder/link attachment rows, then reconciles existing notes against
+the saved task base. It can legitimately create projects, namespaced labels,
+reminders and URL attachments, but should not recreate existing tasks. A dry-run
+does not persist the migration. Keep a backup of bridge-data, OpenTodo and Nextcloud
+before the first real cycle. Review existing labels using reserved prefixes
+(`status/`, `context/`, `project/`, `tag/`) before upgrade. These are now
+bridge semantics; ordinary TaskNotes tags with these prefixes are escaped.
+
+The bridge sends native project/label rows before task rows, then graph edges
+and children; entity creation batches are kept together. If the server refuses
+an op, the bridge stops without publishing the Markdown or advancing persistent
+state; earlier accepted server ops can remain, since the two systems are not one
+transaction. Follow recovery rather than deleting state.
 
 ## Recovery
 
@@ -113,6 +190,6 @@ private state. E2EE deployment is not tested.
 
 From repository root: `go test ./internal/vault ./internal/cli`.
 Run the upstream `make check` before proposing upstream merge.
-Build: `docker build -f deploy/tasknotes-bridge/Dockerfile -t opentodo-tasknotes-bridge:0.1.1 .`.
+Build: `docker build -f deploy/tasknotes-bridge/Dockerfile -t opentodo-tasknotes-bridge:0.1.2 .`.
 Test against a disposable actual Nextcloud and official OpenTodo image before
 production. No production data was used during development.

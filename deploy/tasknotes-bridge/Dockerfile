@@ -6,7 +6,7 @@ RUN go mod download
 COPY cmd/ot/ cmd/ot/
 COPY internal/ internal/
 COPY skills/ skills/
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=tasknotes-bridge-v0.1.1" -o /ot ./cmd/ot
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=tasknotes-bridge-v0.1.2" -o /ot ./cmd/ot
 
 FROM alpine:3.24
 RUN apk add --no-cache ca-certificates tzdata util-linux && addgroup -S bridge && adduser -S -G bridge bridge && mkdir -p /data/bridge && chown -R bridge:bridge /data

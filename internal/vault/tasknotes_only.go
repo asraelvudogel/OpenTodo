@@ -84,6 +84,7 @@ func (e *engine) seedMissingTaskNotes() {
 		}
 		used[strings.ToLower(p)] = true
 		tn.Notes[id], ns.ids[id], ns.restore[id] = filepath.ToSlash(p), true, true
+		ns.taskOf[filepath.ToSlash(p)] = id
 	}
 }
 

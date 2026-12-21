@@ -587,6 +587,18 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 	opts := o.Sync
 	opts.Dir, opts.State, opts.TaskNotesOnly = stage, st, true
 	opts.UserID = o.UserID
+	// Both configured URLs identify the same vault root when the settings
+	// URL uses the normal .obsidian path. Never inventory the rest of the vault.
+	if o.DAV.SettingsURL != "" {
+		root, _ := o.DAV.parse(o.DAV.Root)
+		cfg, err := o.DAV.parse(o.DAV.SettingsURL)
+		if err == nil && root.Host == cfg.Host && strings.HasSuffix(cfg.Path, "/"+tnSettingsFile) {
+			prefix := strings.TrimSuffix(cfg.Path, tnSettingsFile)
+			if strings.HasPrefix(root.Path, prefix) {
+				opts.TaskNotesVaultPath = strings.Trim(strings.TrimPrefix(root.Path, prefix), "/")
+			}
+		}
+	}
 	opts.Settled = func() bool {
 		current, e := o.DAV.snapshot(ctx)
 		if e != nil || len(current) != len(before) {

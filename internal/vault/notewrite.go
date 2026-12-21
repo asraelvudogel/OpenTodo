@@ -159,10 +159,14 @@ func (e *engine) noteText(m *mergeRun, v *view, n *noteFile, id string) (string,
 			edit(set.key("title"), fmScalarLine(set.key("title"), av))
 		case "done":
 			if av == "true" {
-				edit(set.key("status"), fmScalarLine(set.key("status"), set.doneStatus()))
+				if !e.o.TaskNotesOnly {
+					edit(set.key("status"), fmScalarLine(set.key("status"), set.doneStatus()))
+				}
 				edit(set.key("completedDate"), fmRawLine(set.key("completedDate"), appP["donedate"]))
 			} else {
-				edit(set.key("status"), fmScalarLine(set.key("status"), set.openStatus()))
+				if !e.o.TaskNotesOnly {
+					edit(set.key("status"), fmScalarLine(set.key("status"), set.openStatus()))
+				}
 				remove(set.key("completedDate"))
 			}
 		case "donedate":
@@ -198,7 +202,11 @@ func (e *engine) noteText(m *mergeRun, v *view, n *noteFile, id string) (string,
 		case "recur":
 			e.recurEdits(f, r, av, edit, remove)
 		case "labels":
-			e.labelEdits(v, f, r, edit)
+			if e.o.TaskNotesOnly {
+				e.bridgeLabelEdits(v, f, r, edit)
+			} else {
+				e.labelEdits(v, f, r, edit)
+			}
 		case "note":
 			lead := ""
 			if strings.HasPrefix(f.Body, "\n") || f.Body == "" {
@@ -207,11 +215,48 @@ func (e *engine) noteText(m *mergeRun, v *view, n *noteFile, id string) (string,
 			s := ""
 			if av != "" {
 				s = lead + av + "\n"
+				if e.o.TaskNotesOnly {
+					s = convertWikiBody(s, e.o.ObsidianVaultName, true)
+				}
 			}
 			body = &s
 		case "project":
-			e.noteProjectEdits(v, f, av, edit, remove)
+			if !e.o.TaskNotesOnly {
+				e.noteProjectEdits(v, f, av, edit, remove)
+			}
+		case "blocked":
+			e.bridgeBlockedEdits(f, r.Strs("blocked_by"), set.key("blockedBy"), edit)
+
 		}
+	}
+	if e.o.TaskNotesOnly {
+		if _, ok := fileP["done"]; ok {
+			if status, valid := e.bridgeStatus(v, f, r); valid && status != f.str(set.key("status")) {
+				edit(set.key("status"), fmScalarLine(set.key("status"), status))
+			} else if !valid {
+				e.rep.warn("%s: ambiguous status labels; status preserved", e.notePath(n.path))
+			}
+		}
+		// If project/label/parent differs, reconstruct the links together.
+		if _, ok := fileP["project"]; ok && (fileP["project"] != appP["project"] || fileP["parent"] != appP["parent"] || fileP["labels"] != appP["labels"]) {
+			e.bridgeProjectEdits(v, f, r, edit)
+		}
+		// 'blocking' is derived from native incoming edges. Do not edit an
+		// unsupported inverse or one whose target cannot be resolved.
+		if fk := f.get(set.key("blocking")); fk == nil || fk.Kind == kindNull || fk.Kind == kindMaps || fk.Kind == kindList && len(fk.List) == 0 {
+			var reverse []string
+			for _, other := range v.s.IDs("task") {
+				if v.s.Get("task", other).Live() && containsString(v.s.Get("task", other).Strs("blocked_by"), id) {
+					reverse = append(reverse, other)
+				}
+			}
+			sort.Strings(reverse)
+			e.bridgeInverseEdits(f, reverse, edit)
+		}
+	}
+	if e.o.TaskNotesOnly {
+		e.bridgeReminderEdits(v, f, id, edit)
+		e.bridgeLinkEdits(v, f, id, edit)
 	}
 	e.instanceEdits(v, f, id, edit)
 	e.timeEntryEdits(v, f, id, edit)

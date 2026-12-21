@@ -49,6 +49,7 @@ func vaultWebDAV(a *App, ctx context.Context, g *globalFlags, args []string) err
 		return err
 	}
 	s.opts.MaxDeletes = *limit
+	s.opts.ObsidianVaultName = a.Getenv("OBSIDIAN_VAULT_NAME")
 	rep, err := vault.SyncDAV(ctx, vault.DAVOptions{
 		DAV:     vault.DAV{Root: a.Getenv("WEBDAV_TASKS_URL"), SettingsURL: a.Getenv("WEBDAV_SETTINGS_URL"), Username: a.Getenv("WEBDAV_USERNAME"), Password: password},
 		DataDir: *dir, Profile: s.target.Profile, Server: s.target.URL, UserID: s.opts.UserID, Sync: s.opts,

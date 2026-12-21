@@ -171,6 +171,9 @@ func (e *engine) generation(rep Reply) bool {
 func (e *engine) absorb(rep Reply) {
 	for _, op := range rep.Ops {
 		e.clk.receive(op.TS)
+		if (op.Entity == "reminder" || op.Entity == "attachment") && !e.o.TaskNotesOnly {
+			continue
+		}
 		if op.Entity == "note" && !e.st.Notes {
 			continue // notes off: the vault does not keep them (vault-notes D5)
 		}
@@ -202,6 +205,15 @@ func (e *engine) absorb(rep Reply) {
 func (e *engine) push(ctx context.Context, ops []Op) error {
 	for len(ops) > 0 {
 		n := min(len(ops), 500)
+		if e.o.TaskNotesOnly && n < len(ops) {
+			// Creation and reminder/attachment shape fields must arrive together.
+			for n > 0 && ops[n-1].Entity == ops[n].Entity && ops[n-1].EntityID == ops[n].EntityID {
+				n--
+			}
+			if n == 0 {
+				n = min(len(ops), 500)
+			}
+		}
 		batch := ops[:n]
 		ops = ops[n:]
 		for attempt := 0; ; attempt++ {

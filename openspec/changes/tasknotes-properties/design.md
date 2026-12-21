@@ -1,0 +1,1 @@
+Use the existing field merge and deterministic op ids. Namespaced labels distinguish workflow statuses, contexts and extra project references; native project and task relations use unambiguous linked-note identities. Never approximate structured values that cannot be represented. Keep the WebDAV conditional publication and deletion checks.

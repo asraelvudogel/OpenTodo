@@ -54,7 +54,7 @@ var tnDefaultMapping = map[string]string{
 	"dateCreated": "dateCreated", "dateModified": "dateModified", "recurrence": "recurrence",
 	"recurrenceAnchor": "recurrence_anchor", "archiveTag": "archived", "timeEntries": "timeEntries",
 	"completeInstances": "complete_instances", "skippedInstances": "skipped_instances", "blockedBy": "blockedBy",
-	"reminders": "reminders",
+	"reminders": "reminders", "blocking": "blocking",
 }
 
 // DefaultTNSettings are TaskNotes' documented defaults, used without a

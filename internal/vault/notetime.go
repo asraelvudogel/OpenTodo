@@ -37,16 +37,24 @@ func (e *engine) noteEntries(f *Front) ([]noteEntry, bool) {
 		return nil, false
 	}
 	var out []noteEntry
+	seen := map[int64]bool{}
 	for _, mp := range k.Maps {
 		st, _ := mp.get("startTime")
 		s, ok := parseNoteTime(st)
 		if !ok {
 			return nil, false
 		}
+		if seen[s] {
+			return nil, false
+		}
+		seen[s] = true
 		ne := noteEntry{start: s, end: -1, raw: mp}
 		if et, has := mp.get("endTime"); has && strings.TrimSpace(et) != "" {
 			en, ok := parseNoteTime(et)
 			if !ok {
+				return nil, false
+			}
+			if en < s {
 				return nil, false
 			}
 			ne.end = en
@@ -180,7 +188,13 @@ func (e *engine) timeEntryEdits(v *view, f *Front, task string, edit func(string
 		same = false
 		mp := fmMap{Keys: []string{"startTime"}, Vals: map[string]string{"startTime": time.UnixMilli(s).UTC().Format(tnTimeLayout)}}
 		if ne, ok := byStart[s]; ok {
-			mp = fmMap{Keys: []string{"startTime"}, Vals: map[string]string{"startTime": ne.raw.Vals["startTime"]}}
+			mp = fmMap{Keys: []string{}, Vals: map[string]string{}}
+			for _, key := range ne.raw.Keys {
+				if key != "endTime" && key != "description" {
+					mp.Keys = append(mp.Keys, key)
+					mp.Vals[key] = ne.raw.Vals[key]
+				}
+			}
 		}
 		if end >= 0 {
 			mp.Keys = append(mp.Keys, "endTime")

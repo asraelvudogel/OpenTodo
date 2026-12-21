@@ -160,6 +160,10 @@ func (st *State) takeOver() {
 // note holds which task, what was last written to each note, and the notes
 // archived in TaskNotes, which sync in neither direction.
 type TaskNotesState struct {
+	ProjectAliases    map[string]string `json:"projectAliases,omitempty"`
+	ReminderIDs       map[string]string `json:"reminderIds,omitempty"`
+	PropertiesVersion int               `json:"propertiesVersion,omitempty"`
+	LinkVault         string            `json:"linkVault,omitempty"`
 	// Folder is relative to the vault folder when below it, else absolute.
 	Folder string `json:"folder"`
 	// Notes maps a task id to its note, slash-separated and relative to Folder.

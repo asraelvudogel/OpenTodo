@@ -27,25 +27,26 @@ type noteFile struct {
 
 // noteFields are the projections a note maps (design D5), compared in the
 // note's value space (design D6).
-var noteFields = []string{"title", "done", "donedate", "due", "deadline", "estimate", "priority", "recur", "labels", "note", "project"}
+var noteFields = []string{"title", "done", "donedate", "due", "deadline", "estimate", "priority", "recur", "labels", "note", "project", "parent", "blocked"}
 
 // tnConflictFile collects the conflicts of task notes, at the vault's root.
 const tnConflictFile = "tasknotes.conflict.md"
 
 // notesState is the TaskNotes part of one run.
 type notesState struct {
-	dir     string // the linked folder on this machine
-	fence   string // its slash path below the vault folder, "" when outside
-	set     *TNSettings
-	notes   map[string]*noteFile // task notes by path
-	plain   map[string]bool      // notes in the folder that are not task notes
-	changed map[string]bool      // task notes whose bytes differ from the last write
-	taskOf  map[string]string    // note path → task id
-	ids     map[string]bool      // task ids that live in notes
-	fresh   map[string]string    // note path → id of the task this run creates
-	restore map[string]bool      // task ids whose deleted note is written again
-	resumed map[string]bool      // task ids whose note left the archive this run
-	linked  int                  // notes tracked for the first time this run
+	vaultPrefix string
+	dir         string // the linked folder on this machine
+	fence       string // its slash path below the vault folder, "" when outside
+	set         *TNSettings
+	notes       map[string]*noteFile // task notes by path
+	plain       map[string]bool      // notes in the folder that are not task notes
+	changed     map[string]bool      // task notes whose bytes differ from the last write
+	taskOf      map[string]string    // note path → task id
+	ids         map[string]bool      // task ids that live in notes
+	fresh       map[string]string    // note path → id of the task this run creates
+	restore     map[string]bool      // task ids whose deleted note is written again
+	resumed     map[string]bool      // task ids whose note left the archive this run
+	linked      int                  // notes tracked for the first time this run
 }
 
 // loadNotes resolves the linked folder and reads the TaskNotes settings
@@ -73,6 +74,7 @@ func (e *engine) loadNotes() error {
 		e.rep.warn("no TaskNotes settings (%s) above %s; TaskNotes' defaults are used", tnSettingsFile, ns.dir)
 	}
 	ns.set = set
+	ns.vaultPrefix = e.o.TaskNotesVaultPath
 	e.tn = ns
 	return nil
 }
@@ -196,6 +198,18 @@ func (e *engine) mergeNotes(m *mergeRun) error {
 		return nil
 	}
 	tn := e.st.TaskNotes
+	if e.o.TaskNotesOnly {
+		for _, p := range sortedKeys(ns.notes) {
+			n := ns.notes[p]
+			if n.skip || ns.set.archived(n.f) || ns.taskOf[p] != "" {
+				continue
+			}
+			id := e.newID("task", "tasknotes:"+p)
+			ns.fresh[p], ns.taskOf[p], ns.ids[id] = id, id, true
+			tn.Notes[id] = p
+			e.fresh["task:"+id] = true
+		}
+	}
 	for _, p := range sortedKeys(ns.notes) {
 		n := ns.notes[p]
 		if n.skip {
@@ -211,7 +225,7 @@ func (e *engine) mergeNotes(m *mergeRun) error {
 			}
 			continue
 		}
-		if id == "" {
+		if id == "" || ns.fresh[p] != "" {
 			id = e.newID("task", "tasknotes:"+p)
 			ns.fresh[p], ns.taskOf[p], ns.ids[id] = id, id, true
 			tn.Notes[id] = p
@@ -234,13 +248,19 @@ func (e *engine) mergeNotes(m *mergeRun) error {
 			e.rep.event("unarchived", e.notePath(p), id, "%s left the archive; it is synced again", e.notePath(p))
 			continue
 		}
-		if ns.changed[p] {
+		if ns.changed[p] || e.o.TaskNotesOnly && (tn.PropertiesVersion < 1 || tn.LinkVault != e.o.ObsidianVaultName) {
 			if err := e.mergeNote(m, n, id); err != nil {
 				return err
 			}
 		}
 	}
 	e.deletedNotes(m)
+	if e.o.TaskNotesOnly {
+		if err := e.validateBridgeRelations(); err != nil {
+			return err
+		}
+		e.mergeBridgeLinks(m)
+	}
 	if ns.linked > 0 {
 		e.rep.event("notes", "", "", "%d task notes from %s are in sync", ns.linked, ns.dir)
 	}
@@ -315,6 +335,9 @@ func (e *engine) noteProj(v *view, id string) map[string]string {
 		"deadline": p["deadline"], "estimate": p["estimate"], "priority": strconv.Itoa(set.priorityOf(set.priorityValue(n))),
 		"recur": recurRoundTrip(p["recur"], dueDate(p["due"])), "labels": p["labels"], "note": normBody(p["note"]),
 		"project": p["project"],
+	}
+	if e.o.TaskNotesOnly {
+		out["parent"], out["blocked"] = p["parent"], p["blocked"]
 	}
 	return out
 }
@@ -429,6 +452,10 @@ func (e *engine) noteRead(m *mergeRun, n *noteFile, id string, baseP map[string]
 			bad("%s is not a date", k)
 		default:
 			mm := noteDateRe.FindStringSubmatch(fk.Scalar)
+			if e.o.TaskNotesOnly && !bridgeScheduledExact(fk.Scalar) {
+				bad("%s: timezone or sub-minute precision not supported; preserved", k)
+				break
+			}
 			if mm == nil || !validDate(mm[1]) {
 				bad("%s %s is not a date", k, fk.Scalar)
 				break
@@ -494,6 +521,10 @@ func (e *engine) noteRead(m *mergeRun, n *noteFile, id string, baseP map[string]
 		default:
 			rr := dtstartPrefixR.ReplaceAllString(strings.TrimSpace(fk.Scalar), "")
 			rr = strings.TrimPrefix(rr, "RRULE:")
+			if e.o.TaskNotesOnly && !safeBridgeRRULE(fk.Scalar, rr, due) {
+				bad("%s: unsupported DTSTART, WKST or sub-day UNTIL; preserved", k)
+				break
+			}
 			rule, ok := recurrence.FromRRULE(rr, due)
 			if !ok {
 				bad("%s %s is a rule OpenTodo cannot express; it is read-only for this note", k, fk.Scalar)
@@ -505,19 +536,37 @@ func (e *engine) noteRead(m *mergeRun, n *noteFile, id string, baseP map[string]
 			}
 		}
 	}
-	if f.supported("tags") && f.supported(set.key("contexts")) {
-		out["labels"] = e.fileLabels(m, e.noteLabelNames(f))
+	if e.o.TaskNotesOnly {
+		project, parent, extra, valid := e.bridgeProjectRead(m, f, id)
+		if f.supported(set.key("projects")) && valid {
+			out["project"], out["parent"] = project, parent
+			if tnScalarList(f, "tags") && tnScalarList(f, set.key("contexts")) && (f.get(set.key("status")) == nil || f.get(set.key("status")).Kind == kindScalar || f.get(set.key("status")).Kind == kindNull) {
+				out["labels"] = e.fileLabels(m, e.bridgeLabelNames(f, extra))
+			}
+		} else {
+			bad("projects: ambiguous or unsupported reference; preserved")
+		}
+		if blocked, ok := e.bridgeBlocked(f, id); ok {
+			out["blocked"] = blocked
+		} else {
+			bad("blockedBy: unsupported or unresolved dependency; preserved")
+		}
+		out["note"] = normBody(convertWikiBody(f.Body, e.o.ObsidianVaultName, false))
 	} else {
-		bad("tags or %s are in a form the vault does not read; the labels are read-only for this note", set.key("contexts"))
-	}
-	out["note"] = normBody(f.Body)
-	if fk, k, ok := field("projects"); ok {
-		switch {
-		case fk == nil || fk.Kind == kindNull:
-			out["project"] = ""
-		default:
-			pid, _ := e.noteProject(m.av, f.strings(k))
-			out["project"] = pid
+		if f.supported("tags") && f.supported(set.key("contexts")) {
+			out["labels"] = e.fileLabels(m, e.noteLabelNames(f))
+		} else {
+			bad("tags or %s are in a form the vault does not read; the labels are read-only for this note", set.key("contexts"))
+		}
+		out["note"] = normBody(f.Body)
+		if fk, k, ok := field("projects"); ok {
+			switch {
+			case fk == nil || fk.Kind == kindNull:
+				out["project"] = ""
+			default:
+				pid, _ := e.noteProject(m.av, f.strings(k))
+				out["project"] = pid
+			}
 		}
 	}
 	if m.av.undecryptable["task:"+id+":title"] {
@@ -652,6 +701,9 @@ func (e *engine) mergeNote(m *mergeRun, n *noteFile, id string) error {
 		}
 		e.rep.Updated++
 	}
+	if e.o.TaskNotesOnly {
+		e.mergeBridgeReminders(n, id)
+	}
 	return e.mergeTimeEntries(m, n, id)
 }
 
@@ -750,7 +802,17 @@ func (e *engine) noteSet(m *mergeRun, b map[string]any, f string, fileP map[stri
 		b["labels"] = out
 	case "note":
 		b["description"] = v
+	case "parent":
+		b["parent_id"] = nullable(v)
+	case "blocked":
+		b["blocked_by"] = []string{}
+		if v != "" {
+			b["blocked_by"] = strings.Split(v, ",")
+		}
 	case "project":
+		if e.o.TaskNotesOnly {
+			v = e.ensureBridgeProject(v)
+		}
 		b["project_id"] = nullable(v)
 		b["section_id"] = nil
 	}
@@ -775,6 +837,9 @@ func (e *engine) createNoteTask(m *mergeRun, n *noteFile, id string) error {
 	}
 	e.rep.Created++
 	e.rep.event("created", e.notePath(n.path), id, "created %q from %s", fileP["title"], e.notePath(n.path))
+	if e.o.TaskNotesOnly {
+		e.mergeBridgeReminders(n, id)
+	}
 	return e.mergeTimeEntries(m, n, id)
 }
 
@@ -803,13 +868,13 @@ func (e *engine) noteConflict(n *noteFile, what []string, fileP map[string]strin
 	lines := []string{fmt.Sprintf("## %s: %s, %s", e.notePath(n.path), strings.Join(what, ", "), when), ""}
 	set := e.tn.set
 	keyOf := map[string]string{"title": "title", "done": "status", "donedate": "completedDate", "due": "scheduled", "deadline": "due",
-		"estimate": "timeEstimate", "priority": "priority", "recur": "recurrence", "project": "projects"}
+		"estimate": "timeEstimate", "priority": "priority", "recur": "recurrence", "project": "projects", "parent": "projects", "blocked": "blockedBy"}
 	for _, f := range what {
 		switch f {
 		case "note":
 			lines = append(lines, strings.Split(normBody(n.f.Body), "\n")...)
 		case "labels":
-			for _, k := range []string{"tags", set.key("contexts")} {
+			for _, k := range []string{"tags", set.key("contexts"), set.key("status"), set.key("projects")} {
 				if fk := n.f.get(k); fk != nil {
 					lines = append(lines, n.f.Lines[fk.start:fk.end]...)
 				}

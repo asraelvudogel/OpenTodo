@@ -32,7 +32,9 @@ func (e *LimitError) Error() string { return e.Msg }
 // Options configure one sync.
 type Options struct {
 	// TaskNotesOnly skips project and standalone-note output.
-	TaskNotesOnly bool
+	TaskNotesOnly      bool
+	ObsidianVaultName  string
+	TaskNotesVaultPath string
 	// MaxDeletes caps destructive actions per run in TaskNotes-only mode.
 	MaxDeletes int
 	Dir        string
@@ -226,6 +228,10 @@ func Sync(ctx context.Context, o Options) (*Report, error) {
 	if err := e.scanStandalone(); err != nil {
 		return nil, err
 	}
+	if o.TaskNotesOnly && st.TaskNotes.PropertiesVersion < 1 {
+		st.Cursor = 0
+		st.BackfillAck = 0
+	}
 	if err := e.pull(ctx); err != nil {
 		return nil, err
 	}
@@ -287,6 +293,9 @@ func Sync(ctx context.Context, o Options) (*Report, error) {
 		if err := e.push(ctx, e.ops); err != nil {
 			return nil, err
 		}
+		if o.TaskNotesOnly && len(e.refused) > 0 {
+			return nil, fmt.Errorf("OpenTodo refused %d bridge operations; Markdown and sync state retained for review (%s)", len(e.refused), strings.Join(e.rep.Warnings, "; "))
+		}
 	}
 	for _, op := range e.ops {
 		if e.refused[op.ID] {
@@ -308,6 +317,10 @@ func Sync(ctx context.Context, o Options) (*Report, error) {
 		return nil, err
 	}
 	e.saveBase()
+	if o.TaskNotesOnly && !o.ReadOnly {
+		st.TaskNotes.PropertiesVersion = 1
+		st.TaskNotes.LinkVault = o.ObsidianVaultName
+	}
 	st.Initialized = true
 	if st.Notes {
 		st.NotesSeeded = true
