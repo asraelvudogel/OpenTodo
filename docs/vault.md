@@ -206,6 +206,10 @@ Merging works as for lines. When the same field changed on both sides the app wi
 
 The vault doesn't write new notes for tasks created elsewhere: those go to project files. `ot vault status` lists changed task notes too, and `ot vault watch` watches the linked folder.
 
+## Experimental TaskNotes-only WebDAV mode
+
+The fork adds `ot vault webdav --dry-run` and a separate Docker deployment in `deploy/tasknotes-bridge/`. It synchronizes individual task notes including tasks created in the app, without generating project Markdown files. See the [deployment guide](../deploy/tasknotes-bridge/README.md) for credentials, safety defaults and recovery.
+
 ## Limits
 
 1 MB and 5,000 task lines per file, 20,000 tasks, 64 KB per task note or note, 5,000 notes. A task note counts as one task. Over a limit, nothing is written or sent.

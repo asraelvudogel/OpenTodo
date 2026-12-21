@@ -580,6 +580,16 @@ func (e *engine) noteProject(v *view, links []string) (string, int) {
 			byName[n] = pid
 		}
 	}
+	if e.o.TaskNotesOnly {
+		for _, pid := range v.s.IDs("project") {
+			if v.s.Get("project", pid).Live() {
+				n := strings.ToLower(v.text("project", pid, "name"))
+				if byName[n] == "" {
+					byName[n] = pid
+				}
+			}
+		}
+	}
 	for i, l := range links {
 		if pid, ok := byName[strings.ToLower(linkTarget(l))]; ok {
 			return pid, i

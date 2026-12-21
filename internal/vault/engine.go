@@ -31,8 +31,12 @@ func (e *LimitError) Error() string { return e.Msg }
 
 // Options configure one sync.
 type Options struct {
-	Dir       string
-	Transport Transport
+	// TaskNotesOnly skips project and standalone-note output.
+	TaskNotesOnly bool
+	// MaxDeletes caps destructive actions per run in TaskNotes-only mode.
+	MaxDeletes int
+	Dir        string
+	Transport  Transport
 	// Crypter opens and seals content values; nil for an account without
 	// end-to-end encryption.
 	Crypter Crypter
@@ -174,6 +178,9 @@ func Sync(ctx context.Context, o Options) (*Report, error) {
 			return nil, err
 		}
 	}
+	if o.TaskNotesOnly && (st.TaskNotes == nil || st.Notes || len(st.Files) != 0 || len(st.Printed) != 0) {
+		return nil, fmt.Errorf("TaskNotes-only needs a dedicated state with TaskNotes linked and no project files")
+	}
 	takeOver := false
 	if err := st.CheckOwner(o.Owner, o.Now().In(o.Loc)); err != nil {
 		if !o.TakeOver {
@@ -235,12 +242,17 @@ func Sync(ctx context.Context, o Options) (*Report, error) {
 		}
 	}
 	e.ops = append(e.reseed, e.build()...)
+	if o.TaskNotesOnly {
+		if err := e.guardTaskNotesDeletes(); err != nil {
+			return nil, err
+		}
+	}
 	// Optimistic: the vault's ops applied locally to check the task limit.
 	trial := e.app.Clone()
 	for _, op := range e.ops {
 		trial.Apply(op)
 	}
-	if n := countTasks(trial, st); n > MaxTasks {
+	if n := countTasks(trial, st); n > MaxTasks || (o.TaskNotesOnly && len(trial.IDs("task")) > MaxTasks) {
 		return nil, &LimitError{Msg: fmt.Sprintf("the vault would hold %d tasks; the limit is %d", n, MaxTasks)}
 	}
 	if o.DryRun {

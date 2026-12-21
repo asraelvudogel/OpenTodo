@@ -23,6 +23,9 @@ func (e *engine) planNotes(dry bool) error {
 		return nil
 	}
 	tn := e.st.TaskNotes
+	if e.o.TaskNotesOnly {
+		e.seedMissingTaskNotes()
+	}
 	v := e.newView(e.app, e.sharedSet())
 	m := &mergeRun{av: v, bv: v, labels: v.labelSlugs(), newLabels: map[string]string{}}
 	type write struct {
@@ -60,7 +63,11 @@ func (e *engine) planNotes(dry bool) error {
 			if !ns.restore[id] {
 				continue
 			}
-			n = &noteFile{path: p, f: ParseFront("---\ntags:\n  - " + fmScalar(ns.set.TaskTag) + "\n---\n")}
+			f := ParseFront("---\ntags:\n  - " + fmScalar(ns.set.TaskTag) + "\n---\n")
+			if e.o.TaskNotesOnly {
+				f = e.newTaskNoteFront(id, v)
+			}
+			n = &noteFile{path: p, f: f}
 		}
 		text, ok := e.noteText(m, v, n, id)
 		if !ok {
@@ -328,7 +335,12 @@ func (e *engine) noteProjectEdits(v *view, f *Front, pid string, edit func(strin
 	_, at := e.noteProject(v, links)
 	link := ""
 	if pid != "" {
-		link = "[[" + stem(v.Layout()[pid]) + "]]"
+		target := v.Layout()[pid]
+		if target == "" && e.o.TaskNotesOnly {
+			link = "[[" + v.text("project", pid, "name") + "]]"
+		} else {
+			link = "[[" + stem(target) + "]]"
+		}
 	}
 	switch {
 	case at >= 0 && link != "":

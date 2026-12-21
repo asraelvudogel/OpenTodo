@@ -1,0 +1,49 @@
+services:
+  opentodo:
+    image: ${OPENTODO_IMAGE:-ghcr.io/opentodoapp/opentodo:stable}
+    restart: unless-stopped
+    environment:
+      OPENTODO_BASE_URL: ${OPENTODO_BASE_URL:-}
+      OPENTODO_ALLOW_SIGNUP: "false"
+      OPENTODO_SETUP_TOKEN: ${OPENTODO_SETUP_TOKEN:-}
+      OPENTODO_WEBHOOKS_ALLOW_PRIVATE: ${OPENTODO_WEBHOOKS_ALLOW_PRIVATE:-false}
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      - opentodo-data:/data
+    ports:
+      - "${OPENTODO_BIND:-127.0.0.1}:${OPENTODO_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "/opentodo", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  tasknotes-bridge:
+    profiles: ["bridge"]
+    build:
+      context: ../..
+      dockerfile: deploy/tasknotes-bridge/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      opentodo:
+        condition: service_healthy
+    environment:
+      OPENTODO_URL: http://opentodo:8080
+      OPENTODO_TOKEN: ${OPENTODO_TOKEN:-}
+      WEBDAV_TASKS_URL: ${WEBDAV_TASKS_URL:-}
+      WEBDAV_SETTINGS_URL: ${WEBDAV_SETTINGS_URL:-}
+      WEBDAV_USERNAME: ${WEBDAV_USERNAME:-}
+      WEBDAV_PASSWORD: ${WEBDAV_PASSWORD:-}
+      TASKNOTES_DRY_RUN: ${TASKNOTES_DRY_RUN:-true}
+      TASKNOTES_MAX_DELETES: ${TASKNOTES_MAX_DELETES:-0}
+      SYNC_INTERVAL_SECONDS: ${SYNC_INTERVAL_SECONDS:-30}
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      - bridge-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  opentodo-data:
+  bridge-data:

@@ -1,0 +1,7 @@
+- [x] TaskNotes-only engine and regression tests (go test ./internal/vault)
+- [x] WebDAV transport and recovery tests (go test ./internal/vault)
+- [x] CLI command and unit tests (go test ./internal/cli)
+- [x] In-process real OpenTodo API with simulated DAV CRUD test.
+- [ ] Build and verify Docker Compose on a Docker host.
+- [ ] Verify on disposable Nextcloud and official OpenTodo container instances.
+- [ ] Generate full web documentation and run make check with frontend dependencies installed.

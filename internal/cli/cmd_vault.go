@@ -43,9 +43,11 @@ var (
 
 func cmdVault(a *App, ctx context.Context, g *globalFlags, args []string) error {
 	if len(args) == 0 {
-		return usageErr("usage: ot vault init|sync|status|watch|tasknotes|notes")
+		return usageErr("usage: ot vault init|sync|status|watch|tasknotes|notes|webdav")
 	}
 	switch args[0] {
+	case "webdav":
+		return vaultWebDAV(a, ctx, g, args[1:])
 	case "init":
 		return vaultInit(a, ctx, g, args[1:])
 	case "sync":

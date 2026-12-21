@@ -3209,6 +3209,32 @@
       }
     },
     {
+      "name": "vault webdav",
+      "summary": "sync individual TaskNotes files via configured WebDAV",
+      "args": [],
+      "flags": [
+        {
+          "name": "data-dir",
+          "type": "string",
+          "default": "/data/bridge",
+          "description": "private persistent state directory"
+        },
+        {
+          "name": "max-deletes",
+          "type": "int",
+          "default": "5",
+          "description": "maximum deletions per sync"
+        }
+      ],
+      "writes": true,
+      "destructive": false,
+      "dry_run": true,
+      "idempotency_key": false,
+      "output_schema": {
+        "$ref": "#/schemas/vault_report"
+      }
+    },
+    {
       "name": "version",
       "summary": "print the client version",
       "args": [],

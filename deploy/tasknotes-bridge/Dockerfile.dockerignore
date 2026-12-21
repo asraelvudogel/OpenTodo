@@ -1,0 +1,16 @@
+**
+!go.mod
+!go.sum
+!cmd/
+!cmd/ot/
+!cmd/ot/**
+!internal/
+!internal/**
+!skills/
+!skills/**
+!deploy/
+!deploy/tasknotes-bridge/
+!deploy/tasknotes-bridge/entrypoint.sh
+internal/web/dist
+**/.env
+**/.env.*

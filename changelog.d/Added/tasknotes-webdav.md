@@ -1,0 +1,1 @@
+- **TaskNotes-only WebDAV CLI bridge (experimental).** New app tasks get individual TaskNotes files; existing vault mapping and merge behavior is reused, with conditional file writes, a persistent replay journal, dry runs and a configurable deletion cap.

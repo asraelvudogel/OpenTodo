@@ -159,6 +159,17 @@ func conflictName(p string) string { return strings.TrimSuffix(p, ".md") + ".con
 // plan prints the touched project files and writes, moves and removes files
 // (D3, D7, D8). A dry run only lists the files.
 func (e *engine) plan(dry bool) error {
+	if e.o.TaskNotesOnly {
+		e.rep.Tasks = len(e.st.TaskNotes.Notes)
+		if dry {
+			for p := range e.conf {
+				e.rep.Files = append(e.rep.Files, p)
+			}
+			return nil
+		}
+		_, err := e.apply(nil, nil, nil, nil)
+		return err
+	}
 	v := e.newView(e.app, e.sharedSet())
 	layout := v.Layout()
 	recorded := map[string]string{}
