@@ -49,6 +49,10 @@ func (d DAV) request(ctx context.Context, method, raw string, body []byte, heade
 		return nil, err
 	}
 	req.SetBasicAuth(d.Username, d.Password)
+	// Avoid Go's implicit gzip negotiation and ask intermediaries not to
+	// transform or serve stale representations of mutable DAV resources.
+	req.Header.Set("Accept-Encoding", "identity")
+	req.Header.Set("Cache-Control", "no-cache, no-transform")
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -66,7 +70,7 @@ func davStatus(r *http.Response, allowed ...int) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("WebDAV %s: HTTP %d", r.Request.Method, r.StatusCode)
+	return fmt.Errorf("WebDAV %s %s: HTTP %d %s", r.Request.Method, r.Request.URL.EscapedPath(), r.StatusCode, http.StatusText(r.StatusCode))
 }
 func readLimited(r io.Reader, limit int64) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, limit+1))
@@ -88,7 +92,16 @@ func (d DAV) resource(rel string) (string, error) {
 	return u.String(), nil
 }
 func strongETag(e string) bool {
-	return len(e) >= 2 && e[0] == '"' && e[len(e)-1] == '"' && !strings.ContainsAny(e, "\r\n")
+	if len(e) < 2 || e[0] != '"' || e[len(e)-1] != '"' {
+		return false
+	}
+	// RFC 9110 etagc: exclude quotes, spaces and control characters.
+	for i := 1; i < len(e)-1; i++ {
+		if e[i] < 0x21 || e[i] == '"' || e[i] == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 func (d DAV) get(ctx context.Context, raw string) (davFile, bool, error) {
 	r, err := d.request(ctx, "GET", raw, nil, nil)
@@ -102,9 +115,12 @@ func (d DAV) get(ctx context.Context, raw string) (davFile, bool, error) {
 	if err = davStatus(r, 200); err != nil {
 		return davFile{}, false, err
 	}
-	tag := r.Header.Get("ETag")
-	if !strongETag(tag) {
-		return davFile{}, false, fmt.Errorf("WebDAV resource is missing a strong ETag")
+	if enc := r.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
+		return davFile{}, false, fmt.Errorf("WebDAV GET %s: unexpected Content-Encoding %q despite identity request", r.Request.URL.EscapedPath(), enc)
+	}
+	tag := ""
+	if tags := r.Header.Values("ETag"); len(tags) == 1 {
+		tag = tags[0]
 	}
 	b, err := readLimited(r.Body, MaxFileBytes)
 	return davFile{tag, b}, true, err
@@ -122,6 +138,87 @@ type davMulti struct {
 			} `xml:"prop"`
 		} `xml:"propstat"`
 	} `xml:"response"`
+}
+
+// fileETag reads the actual WebDAV validator, not a validator synthesized
+// by an HTTP intermediary. A Depth:0 response must refer to the exact file.
+func (d DAV) fileETag(ctx context.Context, raw string) (string, error) {
+	u, err := d.parse(raw)
+	if err != nil {
+		return "", err
+	}
+	r, err := d.request(ctx, "PROPFIND", raw, []byte(`<d:propfind xmlns:d="DAV:"><d:prop><d:getetag/><d:resourcetype/></d:prop></d:propfind>`), map[string]string{"Depth": "0", "Content-Type": "application/xml"})
+	if err != nil {
+		return "", err
+	}
+	defer r.Body.Close()
+	if err := davStatus(r, 207); err != nil {
+		return "", err
+	}
+	b, err := readLimited(r.Body, 1<<20)
+	if err != nil {
+		return "", err
+	}
+	var listing davMulti
+	if err := xml.Unmarshal(b, &listing); err != nil {
+		return "", err
+	}
+	if len(listing.Responses) != 1 {
+		return "", fmt.Errorf("WebDAV PROPFIND %s: expected one file response", u.EscapedPath())
+	}
+	item := listing.Responses[0]
+	h, err := url.Parse(item.Href)
+	if err != nil || h.Path != u.Path || (h.Host != "" && (h.Host != u.Host || h.Scheme != u.Scheme)) || h.User != nil || h.RawQuery != "" || h.Fragment != "" {
+		return "", fmt.Errorf("WebDAV PROPFIND %s: unexpected file href", u.EscapedPath())
+	}
+	if item.Status != "" && !strings.Contains(item.Status, " 200 ") {
+		return "", fmt.Errorf("WebDAV PROPFIND %s: file status %s", u.EscapedPath(), item.Status)
+	}
+	var tag string
+	for _, p := range item.Props {
+		if !strings.Contains(p.Status, " 200 ") {
+			continue
+		}
+		if p.Prop.Collection != nil {
+			return "", fmt.Errorf("WebDAV PROPFIND %s: expected file, not directory", u.EscapedPath())
+		}
+		if p.Prop.ETag != "" {
+			if tag != "" && tag != p.Prop.ETag {
+				return "", fmt.Errorf("WebDAV PROPFIND %s: conflicting ETags", u.EscapedPath())
+			}
+			tag = p.Prop.ETag
+		}
+	}
+	return tag, nil
+}
+
+// readTask accepts reads without strong HTTP validators. If a strong DAV
+// validator was seen before the read, confirm it afterwards before using it
+// for a write. Never strip W/ or invent a validator from the content.
+func (d DAV) readTask(ctx context.Context, raw, listed string) (davFile, bool, error) {
+	f, exists, err := d.get(ctx, raw)
+	if err != nil || !exists {
+		return f, exists, err
+	}
+	if strongETag(listed) {
+		if strongETag(f.ETag) {
+			if f.ETag != listed {
+				return davFile{}, false, fmt.Errorf("WebDAV GET %s: ETag changed during inventory", raw)
+			}
+		} else {
+			confirmed, err := d.fileETag(ctx, raw)
+			if err != nil {
+				return davFile{}, false, err
+			}
+			if strongETag(confirmed) {
+				if confirmed != listed {
+					return davFile{}, false, fmt.Errorf("WebDAV PROPFIND %s: ETag changed during inventory", raw)
+				}
+				f.ETag = listed
+			}
+		}
+	}
+	return f, true, nil
 }
 
 func (d DAV) snapshot(ctx context.Context) (davSnapshot, error) {
@@ -229,12 +326,12 @@ func (d DAV) snapshot(ctx context.Context) (davSnapshot, error) {
 			if err != nil {
 				return err
 			}
-			f, exists, err := d.get(ctx, target)
+			f, exists, err := d.readTask(ctx, target, etag)
 			if err != nil {
 				return err
 			}
-			if !exists || f.ETag != etag {
-				return fmt.Errorf("WebDAV changed during inventory")
+			if !exists {
+				return fmt.Errorf("WebDAV GET %s: resource disappeared during inventory (HTTP 404)", rel)
 			}
 			total += len(f.Data)
 			if total > 128<<20 {
@@ -270,10 +367,10 @@ func (d DAV) settings(ctx context.Context) (davFile, error) {
 	}
 	f, exists, err := d.get(ctx, d.SettingsURL)
 	if err == nil && !exists {
-		err = fmt.Errorf("configured TaskNotes settings file not found")
+		err = fmt.Errorf("WebDAV GET %s: configured TaskNotes settings file not found (HTTP 404)", b.EscapedPath())
 	}
 	if err == nil && !json.Valid(f.Data) {
-		err = fmt.Errorf("invalid TaskNotes settings JSON")
+		err = fmt.Errorf("WebDAV GET %s: invalid TaskNotes settings JSON", b.EscapedPath())
 	}
 	return f, err
 }
@@ -320,7 +417,25 @@ func applyDAVMutation(ctx context.Context, d DAV, m davMutation) error {
 		}
 		headers["If-None-Match"] = "*"
 	} else {
-		if !exists || cur.ETag != m.Before.ETag || !bytes.Equal(cur.Data, m.Before.Data) {
+		if !strongETag(m.Before.ETag) {
+			return fmt.Errorf("WebDAV conflict: %s has no recorded strong ETag; refusing mutation, pending journal retained", m.Path)
+		}
+		if exists && !strongETag(cur.ETag) {
+			// A proxy may have weakened the GET ETag. Get the live DAV
+			// validator, then read the file again and verify it afterwards.
+			listed, err := d.fileETag(ctx, raw)
+			if err != nil {
+				return err
+			}
+			if !strongETag(listed) {
+				return fmt.Errorf("WebDAV conflict: %s has no current strong ETag; refusing mutation, pending journal retained", m.Path)
+			}
+			cur, exists, err = d.readTask(ctx, raw, listed)
+			if err != nil {
+				return err
+			}
+		}
+		if !exists || !strongETag(cur.ETag) || cur.ETag != m.Before.ETag || !bytes.Equal(cur.Data, m.Before.Data) {
 			return fmt.Errorf("WebDAV conflict: %s changed; pending journal retained", m.Path)
 		}
 		headers["If-Match"] = m.Before.ETag
@@ -478,12 +593,15 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 			return false
 		}
 		for p, f := range before {
-			if current[p].ETag != f.ETag || !bytes.Equal(current[p].Data, f.Data) {
+			now, exists := current[p]
+			if !exists || now.ETag != f.ETag || !bytes.Equal(now.Data, f.Data) {
 				return false
 			}
 		}
 		cfg, e := o.DAV.settings(ctx)
-		return e == nil && cfg.ETag == settings.ETag && bytes.Equal(cfg.Data, settings.Data)
+		// Settings are never written; a byte comparison is sufficient even
+		// when an intermediary changes the form of its ETag.
+		return e == nil && bytes.Equal(cfg.Data, settings.Data)
 	}
 	rep, err := Sync(ctx, opts)
 	if err != nil {

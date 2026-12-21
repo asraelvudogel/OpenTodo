@@ -1,4 +1,4 @@
-# OpenTodo TaskNotes Bridge — v0.1.0 (experimental)
+# OpenTodo TaskNotes Bridge — v0.1.1 (experimental)
 
 AGPL-3.0; based on OpenTodo upstream. The server and mobile app remain unchanged.
 This is a pre-release: use a disposable Vault and test account first.
@@ -55,12 +55,43 @@ The bridge directly uses WebDAV PROPFIND/GET/PUT/DELETE, without rclone or a mou
 It stages task Markdown and settings privately in /tmp each run, does not copy
 the rest of the Vault, and persists the upstream state, account binding and
 a pending publication journal in the bridge-data volume. Existing settings are
-read each run. Strong ETags and conditional writes are mandatory; HTTP failures
+read each run. Weak or missing ETags are allowed for settings, directory
+listings, and reading task files; settings are never written. Reads are
+rechecked against the snapshot before server ops. Existing file changes
+and deletions require a verified strong ETag and matching contents, and
+are sent with If-Match; new files use If-None-Match: *. HTTP failures
 abort the cycle. Server-side synchronization is the existing op-log protocol,
 not a new API. Normal field conflicts follow upstream app-wins with the file
 value kept in a local conflicts report. WebDAV ETag conflicts stop publication
 without overwriting the remote file. There is no distributed transaction across
 the two servers: server operations may have succeeded before a DAV conflict.
+
+## Nextcloud / Cloudflare ETags
+
+Version 0.1.1 requests uncompressed responses (Accept-Encoding: identity)
+and asks proxies not to transform or cache stale content. Cloudflare may
+still weaken or remove HTTP ETags. The settings file accepts weak/missing
+ETags. For tasks, if the HTTP GET validator is weak or absent but the
+WebDAV getetag is strong, the bridge confirms the same strong WebDAV
+validator both before and after the content read. It never removes W/
+from a weak tag or makes an unconditional overwrite. Without a verified
+strong validator existing file updates and deletes will fail closed.
+Use a trusted direct Nextcloud HTTPS endpoint or configure Cloudflare to
+bypass caching for the WebDAV route, respect strong ETags and avoid
+response transformations if needed. If a proxy sends compressed GET
+content despite the identity request, the bridge rejects that response.
+
+Diagnostics include HTTP method, escaped path and status without response
+bodies, cookies or credentials. If a mutation is refused, leave the
+pending journal in place; follow Recovery below.
+
+## Upgrade from 0.1.0
+
+Stop the bridge, fetch the updated tasknotes-webdav branch and rebuild
+only the bridge container. Keep .env and both volumes, including any
+pending journal. First run a dry-run, then start the bridge again only
+after inspecting the result. No changes to the OpenTodo image or port
+mapping are required.
 
 ## Recovery
 
@@ -82,6 +113,6 @@ private state. E2EE deployment is not tested.
 
 From repository root: `go test ./internal/vault ./internal/cli`.
 Run the upstream `make check` before proposing upstream merge.
-Build: `docker build -f deploy/tasknotes-bridge/Dockerfile -t opentodo-tasknotes-bridge:0.1.0 .`.
+Build: `docker build -f deploy/tasknotes-bridge/Dockerfile -t opentodo-tasknotes-bridge:0.1.1 .`.
 Test against a disposable actual Nextcloud and official OpenTodo image before
 production. No production data was used during development.

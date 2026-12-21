@@ -1,0 +1,3 @@
+- [x] Regression test weak/missing settings and task validators, proxy fallback, HTTP errors and mutation safety.
+- [x] Run vault and CLI tests and build CLI.
+- [x] Document deployment and residual proxy constraints.

@@ -74,10 +74,12 @@ func TestTaskNotesOnlyCRUD(t *testing.T) {
 }
 
 type testDAV struct {
-	files   map[string]davFile
-	version int
-	writes  int
-	fail    bool
+	files        map[string]davFile
+	version      int
+	writes       int
+	fail         bool
+	getTag       func(string) string
+	depthZeroTag func(string) string
 }
 
 func (d *testDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +91,21 @@ func (d *testDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case "PROPFIND":
 		if p != "" {
-			w.WriteHeader(404)
+			f, ok := d.files[p]
+			if !ok || r.Header.Get("Depth") != "0" {
+				w.WriteHeader(404)
+				return
+			}
+			tag := f.ETag
+			if d.depthZeroTag != nil {
+				tag = d.depthZeroTag(tag)
+			}
+			w.WriteHeader(207)
+			fmt.Fprint(w, `<d:multistatus xmlns:d="DAV:"><d:response><d:href>`)
+			xml.EscapeText(w, []byte(r.URL.EscapedPath()))
+			fmt.Fprint(w, `</d:href><d:propstat><d:prop><d:resourcetype/><d:getetag>`)
+			xml.EscapeText(w, []byte(tag))
+			fmt.Fprint(w, `</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`)
 			return
 		}
 		w.WriteHeader(207)
@@ -108,7 +124,13 @@ func (d *testDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(404)
 			return
 		}
-		w.Header().Set("ETag", f.ETag)
+		tag := f.ETag
+		if d.getTag != nil {
+			tag = d.getTag(tag)
+		}
+		if tag != "" {
+			w.Header().Set("ETag", tag)
+		}
 		w.Write(f.Data)
 	case "PUT", "DELETE":
 		if d.fail {
@@ -268,5 +290,198 @@ func TestDAVWithOpenTodoServer(t *testing.T) {
 	}
 	if st.Store.Get("task", vaultID).Live() {
 		t.Fatal("DAV deletion did not reach app")
+	}
+}
+
+func TestDAVSettingsWeakOrMissingETag(t *testing.T) {
+	for _, tag := range []string{`W/"config"`, ""} {
+		t.Run(tag, func(t *testing.T) {
+			d := &testDAV{files: map[string]davFile{}}
+			hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Accept-Encoding") != "identity" || !strings.Contains(r.Header.Get("Cache-Control"), "no-transform") {
+					t.Error("missing identity/no-transform request")
+				}
+				if r.URL.Path == "/settings.json" {
+					if r.Method != "GET" {
+						t.Errorf("settings mutated: %s", r.Method)
+						w.WriteHeader(405)
+						return
+					}
+					if tag != "" {
+						w.Header().Set("ETag", tag)
+					}
+					fmt.Fprint(w, `{}`)
+					return
+				}
+				d.ServeHTTP(w, r)
+			}))
+			defer hs.Close()
+			f := &fake{log: task("server-task", "Server task", "", nil)}
+			o := DAVOptions{DAV: DAV{Root: hs.URL + "/Tasks/", SettingsURL: hs.URL + "/settings.json", Username: "user", Password: "pass", allowHTTP: true}, DataDir: t.TempDir(), Profile: "default", Server: "http://fake", UserID: "u", Sync: Options{Transport: f, Loc: time.UTC, DryRun: true}}
+			if _, err := SyncDAV(context.Background(), o); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.received) != 0 || d.writes != 0 {
+				t.Fatal("dry run wrote")
+			}
+			o.Sync.DryRun = false
+			if _, err := SyncDAV(context.Background(), o); err != nil {
+				t.Fatal(err)
+			}
+			if d.writes != 1 {
+				t.Fatalf("expected one new task write, got %d", d.writes)
+			}
+		})
+	}
+}
+
+func TestDAVWeakGETStrongDAVValidator(t *testing.T) {
+	for _, weak := range []string{`W/"proxy"`, ""} {
+		t.Run(weak, func(t *testing.T) {
+			d := &testDAV{files: map[string]davFile{"A.md": {ETag: `"original"`, Data: []byte("original")}}, getTag: func(string) string { return weak }}
+			hs := httptest.NewServer(d)
+			defer hs.Close()
+			dav := DAV{Root: hs.URL + "/Tasks/", Username: "user", Password: "pass", allowHTTP: true}
+			ctx := context.Background()
+			s, err := dav.snapshot(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := s["A.md"]
+			if before.ETag != `"original"` {
+				t.Fatalf("strong validator was not confirmed: %q", before.ETag)
+			}
+			after := []byte("updated")
+			if err := applyDAVMutation(ctx, dav, davMutation{Path: "A.md", Before: &before, After: &after}); err != nil {
+				t.Fatal(err)
+			}
+			s, err = dav.snapshot(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before = s["A.md"]
+			if err := applyDAVMutation(ctx, dav, davMutation{Path: "A.md", Before: &before}); err != nil {
+				t.Fatal(err)
+			}
+			if d.writes != 2 {
+				t.Fatalf("expected conditional update and deletion: %d", d.writes)
+			}
+		})
+	}
+}
+
+func TestDAVWeakOrMissingValidatorBlocksMutations(t *testing.T) {
+	for _, tag := range []string{`W/"old"`, "", `"one", "two"`} {
+		t.Run(tag, func(t *testing.T) {
+			d := &testDAV{files: map[string]davFile{"A.md": {ETag: tag, Data: []byte("original")}}}
+			hs := httptest.NewServer(d)
+			defer hs.Close()
+			dav := DAV{Root: hs.URL + "/Tasks/", Username: "user", Password: "pass", allowHTTP: true}
+			ctx := context.Background()
+			s, err := dav.snapshot(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := s["A.md"]
+			if string(before.Data) != "original" {
+				t.Fatal("weak/missing tag prevented read")
+			}
+			after := []byte("updated")
+			for _, mutation := range []davMutation{{Path: "A.md", Before: &before, After: &after}, {Path: "A.md", Before: &before}} {
+				if err := applyDAVMutation(ctx, dav, mutation); err == nil || !strings.Contains(err.Error(), "strong ETag") {
+					t.Fatalf("unsafe mutation accepted: %v", err)
+				}
+			}
+			if d.writes != 0 {
+				t.Fatal("weak/missing tag reached write endpoint")
+			}
+		})
+	}
+}
+
+func TestDAVValidatorChangedDuringFallback(t *testing.T) {
+	d := &testDAV{files: map[string]davFile{"A.md": {ETag: `"original"`, Data: []byte("original")}}, getTag: func(string) string { return `W/"proxy"` }, depthZeroTag: func(string) string { return `"changed"` }}
+	hs := httptest.NewServer(d)
+	defer hs.Close()
+	dav := DAV{Root: hs.URL + "/Tasks/", Username: "user", Password: "pass", allowHTTP: true}
+	if _, err := dav.snapshot(context.Background()); err == nil || !strings.Contains(err.Error(), "changed during inventory") {
+		t.Fatalf("changed validator accepted: %v", err)
+	}
+	before := d.files["A.md"]
+	after := []byte("updated")
+	if err := applyDAVMutation(context.Background(), dav, davMutation{Path: "A.md", Before: &before, After: &after}); err == nil {
+		t.Fatal("changed validator allowed write")
+	}
+	if d.writes != 0 {
+		t.Fatal("unexpected writes")
+	}
+}
+
+func TestDAVHTTPErrorIncludesMethodPathStatus(t *testing.T) {
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(404)
+		fmt.Fprint(w, "private error body")
+	}))
+	defer hs.Close()
+	dav := DAV{Root: hs.URL + "/My%20Tasks/", SettingsURL: hs.URL + "/settings.json", Username: "privateuser", Password: "privatepassword", allowHTTP: true}
+	for _, check := range []struct {
+		run      func() error
+		expected string
+	}{
+		{func() error { _, err := dav.snapshot(context.Background()); return err }, "PROPFIND /My%20Tasks/: HTTP 404"},
+		{func() error { _, err := dav.settings(context.Background()); return err }, "GET /settings.json: configured TaskNotes settings file not found (HTTP 404)"},
+	} {
+		err := check.run()
+		if err == nil || !strings.Contains(err.Error(), check.expected) || strings.Contains(err.Error(), "private") {
+			t.Fatalf("wrong diagnostic: %v", err)
+		}
+	}
+}
+
+func TestDAVUnconfirmedFallbackIsReadOnly(t *testing.T) {
+	d := &testDAV{files: map[string]davFile{"A.md": {ETag: `"old"`, Data: []byte("original")}}, getTag: func(string) string { return `W/"proxy"` }, depthZeroTag: func(string) string { return "" }}
+	hs := httptest.NewServer(d)
+	defer hs.Close()
+	dav := DAV{Root: hs.URL + "/Tasks/", Username: "user", Password: "pass", allowHTTP: true}
+	ctx := context.Background()
+	s, err := dav.snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strongETag(s["A.md"].ETag) {
+		t.Fatal("unconfirmed DAV validator was promoted")
+	}
+	before := d.files["A.md"]
+	after := []byte("updated")
+	if err := applyDAVMutation(ctx, dav, davMutation{Path: "A.md", Before: &before, After: &after}); err == nil {
+		t.Fatal("missing current strong ETag allowed write")
+	}
+	if d.writes != 0 {
+		t.Fatal("unexpected writes")
+	}
+}
+
+func TestDAVConditionalWriteFailure(t *testing.T) {
+	d := &testDAV{files: map[string]davFile{"A.md": {ETag: `"old"`, Data: []byte("original")}}}
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PUT" {
+			if r.Header.Get("If-Match") != `"old"` {
+				t.Errorf("missing strong conditional header")
+			}
+			w.WriteHeader(412)
+			return
+		}
+		d.ServeHTTP(w, r)
+	}))
+	defer hs.Close()
+	dav := DAV{Root: hs.URL + "/Tasks/", Username: "user", Password: "pass", allowHTTP: true}
+	before := d.files["A.md"]
+	after := []byte("updated")
+	err := applyDAVMutation(context.Background(), dav, davMutation{Path: "A.md", Before: &before, After: &after})
+	if err == nil || !strings.Contains(err.Error(), "PUT /Tasks/A.md: HTTP 412") {
+		t.Fatalf("expected conditional failure, got %v", err)
+	}
+	if string(d.files["A.md"].Data) != "original" {
+		t.Fatal("write conflict lost original")
 	}
 }

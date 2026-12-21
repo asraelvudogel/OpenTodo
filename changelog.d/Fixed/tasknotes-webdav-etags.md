@@ -1,0 +1,1 @@
+- **TaskNotes Bridge 0.1.1: WebDAV ETag compatibility.** Read weak or missing validators for settings, folders and task files, request identity encoding, verify strong WebDAV validators when GET responses are transformed, retain safe If-Match/If-None-Match writes and report HTTP method, path and status.
