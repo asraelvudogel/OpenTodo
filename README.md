@@ -1,3 +1,26 @@
+# OpenTodo TaskNotes Bridge
+
+This branch is the dedicated source and release branch of the TaskNotes Bridge for
+Obsidian and Nextcloud. It extends the upstream OpenTodo CLI, not the server or
+mobile client. Upstream code and credits are retained under AGPL-3.0.
+
+[Deutsche Anleitung](deploy/tasknotes-bridge/README.de.md) · **Start here: [Complete bridge documentation and property mapping](deploy/tasknotes-bridge/README.md)**
+
+- [Dockhand Compose](deploy/tasknotes-bridge/dockhand-compose.yml) · [Environment example](deploy/tasknotes-bridge/.env.example)
+- [Bridge releases](https://github.com/asraelvudogel/OpenTodo/releases) · [Build and compatibility checks](https://github.com/asraelvudogel/OpenTodo/actions/workflows/tasknotes-bridge-release.yml)
+- [Bridge change specifications](openspec/changes/) · [Changelog fragments](changelog.d/)
+- Separate official OpenTodo container, bidirectional Markdown/WebDAV sync,
+  archive/restore, custom properties, projects, dependencies, links, timers,
+  recurrence, conflict detection, dry run and health monitoring. See the
+  mapping table for exact limits. Native CalDAV is configured in OpenTodo.
+
+The fork remains necessary because the bridge builds on the official CLI and
+its internal sync engine. Keep the original upstream branch intact for
+upstream integration; use tasknotes-webdav for bridge releases.
+The original upstream README follows below.
+
+---
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="brand/png/lockup-on-dark-852x192.png">
@@ -191,7 +214,7 @@ The app talks only to your own server: no analytics, crash reporters, update pin
 
 Read the docs with screenshots and search at **[open-todo.app/docs](https://open-todo.app/docs/)**, or in the app under **Help**. The same pages are in [`docs/`](docs/README.md).
 
-- **Start here:** [getting started](docs/getting-started.md) · [all user guides](docs/README.md#using-opentodo)
+- [Deutsche Anleitung](deploy/tasknotes-bridge/README.de.md) · **Start here:** [getting started](docs/getting-started.md) · [all user guides](docs/README.md#using-opentodo)
 - **Self-hosting:** [handbook](docs/self-hosting/README.md) · [configuration](docs/self-hosting/configuration.md) · [backups](docs/backups.md)
 - **Build on it:** [REST API](docs/api.md) · [OpenAPI description](docs/openapi.json) · [CLI](docs/cli.md) · [AI and agents](docs/ai-and-agents.md) · [stability](docs/stability.md)
 - **Project:** [changelog](CHANGELOG.md) · [roadmap](ROADMAP.md) · [security](SECURITY.md) · [contributing](CONTRIBUTING.md)

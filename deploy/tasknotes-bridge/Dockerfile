@@ -6,7 +6,7 @@ RUN go mod download
 COPY cmd/ot/ cmd/ot/
 COPY internal/ internal/
 COPY skills/ skills/
-ARG BRIDGE_VERSION=0.1.4
+ARG BRIDGE_VERSION=0.1.5
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=tasknotes-bridge-v${BRIDGE_VERSION}" -o /ot ./cmd/ot
 
 FROM alpine:3.24

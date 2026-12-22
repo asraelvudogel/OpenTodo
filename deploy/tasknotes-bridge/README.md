@@ -1,7 +1,17 @@
-# OpenTodo TaskNotes Bridge — v0.1.4 (experimental)
+# OpenTodo TaskNotes Bridge — v0.1.5 (experimental)
 
 AGPL-3.0; based on OpenTodo upstream. The server and mobile app remain unchanged.
 This is a pre-release: use a disposable Vault and test account first.
+
+## Quick navigation
+
+- [Installation in Dockhand](#docker--dockhand-no-ssh-no-local-build)
+- [SSD bind mount](#prepared-ssd-bind-mount)
+- [Upgrade and migration](#upgrading-to-015)
+- [All supported properties and limitations](#property-mapping-012)
+- [Wikilinks and attachments](#wikilinks-and-attachments)
+- [Health and troubleshooting](#health--operations)
+- [Native calendar semantics](#semantics)
 
 ## Local build (developer setup)
 
@@ -250,7 +260,7 @@ does not consume the cap. Retain the local deletion backup and conflict files.
 Use **dockhand-compose.yml**, not the developer docker-compose.yml. Copy its
 raw contents from the fork into Dockhand's Compose editor. Set variables in
 the stack's environment UI using .env.example as reference; do not commit
-secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.4`
+secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.5`
 (only available after the GitHub Actions publisher succeeds; private packages
 require registry credentials configured in Dockhand). OpenTodo is pinned to
 the official image `ghcr.io/opentodoapp/opentodo:1.25.2`, internal port 8080,
@@ -291,7 +301,7 @@ Set the numeric Linux user and group in Dockhand's stack environment:
 ```dotenv
 PUID=1000
 PGID=1000
-BRIDGE_IMAGE=ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.4
+BRIDGE_IMAGE=ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.5
 ```
 
 The defaults are 1000:1000. Use the actual numeric UID/GID of your intended
@@ -318,6 +328,96 @@ PUID/PGID is supported; such a rootless start cannot repair permissions.
 NFS root squash, read-only bind mounts and filesystems that forbid chown
 require administrator-side ownership repair. The bootstrap fails instead
 of running synchronization as root or opening permissions to everyone.
+
+### Prepared SSD bind mount
+
+For a dedicated directory on a Linux host, use a bind mount instead of the
+named bridge volume. Stop the bridge and back up the existing state first.
+Create the directory and make it and its existing **bridge-only** contents
+writable by the matching numeric user/group (example 1000:1000). Do this on
+the host, not from a root-squashed container. Never change ownership of the
+server volume or the SSD as a whole. Example for a new empty directory:
+
+```sh
+sudo install -d -m 0750 -o 1000 -g 1000 /mnt/docker/opentodo-tasknote-bridge
+```
+
+In Dockhand, edit only the bridge service in the supplied Compose stack:
+replace its volume mapping, add the numeric user, and remove its cap_add
+section entirely. Keep the existing environment, healthcheck, read_only,
+tmpfs and security_opt settings. Relevant excerpt (not a complete stack):
+
+```yaml
+    user: "${PUID:-1000}:${PGID:-1000}"
+    volumes:
+      - /mnt/docker/opentodo-tasknote-bridge:/data
+    cap_drop: [ALL]
+```
+
+An existing installation must copy its complete bridge state, including
+hidden files, /data/bridge, pending journal and lock file, while stopped,
+preserving contents and granting the configured UID/GID access. Do not copy
+state between different accounts or vaults. Permissions of the parent alone
+are insufficient: /data/bridge, health.json, existing state and sync.lock
+must also be writable by that identity. Use UID 1000 in the Dockhand console
+if the bridge runs as UID 1000. Do not run ot as root.
+If the mount rejects chown, the explicit non-root user avoids the bootstrap
+ownership migration; do not make the directory world-writable.
+
+## Upgrading to 0.1.5
+
+Keep the existing server image and both data locations. Stop only the bridge,
+back up its complete /data plus Nextcloud and the OpenTodo database, change
+BRIDGE_IMAGE to the 0.1.5 tag once the release workflow succeeds, and start with
+TASKNOTES_DRY_RUN=true and TASKNOTES_IMPORT_ORPHANS=false. Verify the plan,
+then turn off dry-run. No state reset or removal of existing IDs is required
+for a healthy v0.1.4 installation. Keep the deletion cap at zero until reviewed.
+
+### Optional one-time orphan ID migration
+
+If the notes are from an old account, their opentodo-id values may not exist
+in the new account. By default these notes are skipped, as in previous versions.
+To import into a deliberately empty account without hand editing YAML:
+
+1. Back up the Vault and old account/state. Stop any previous bridge.
+2. Use a copy of the Vault, a new empty OpenTodo account, and a **new separate
+   bridge data directory**. Do not reset a working bridge's state.
+3. Set TASKNOTES_IMPORT_ORPHANS=true, TASKNOTES_DRY_RUN=true and
+   TASKNOTES_MAX_DELETES=0. Inspect the detailed JSON plan from the console
+   using the bridge's numeric user:
+   `flock -n /data/sync.lock ot --json vault webdav --dry-run`.
+   Every replacement is an orphan-migration event; no writes are performed.
+   A dry run on a brand-new state may generate different IDs from the real run.
+4. Only after approving the plan, set TASKNOTES_DRY_RUN=false and redeploy.
+   The original note paths and unknown YAML stay in place, the old ID is
+   replaced by the freshly created task's actual ID. The normal journal
+   resumes incomplete WebDAV publishes. A failed/interrupted initial API phase
+   uses the same deterministic device/path IDs, not title matching.
+5. Check the task count and the next successful cycle, then set
+   TASKNOTES_IMPORT_ORPHANS=false and redeploy.
+
+Migration refuses initialized state, duplicate IDs and unrelated or trashed
+destination tasks. It accepts known deterministic IDs from the same
+interrupted initial import. Archived notes are not imported by this mode.
+Do not enable it to repair normal sync or to resurrect a permanently deleted
+task. Renaming notes during a failed initial import can invalidate recovery;
+stop and review instead of resetting state. Existing native project/label
+mappings follow the ordinary bridge rules.
+
+### ETag conflicts
+
+Nextcloud can return stale directory metadata, especially after bulk edits;
+a proxy may also transform representations. The bridge requests identity
+encoding and no-cache/no-transform. If a strong listing disagrees with a
+file read, v0.1.5 retries only that file at most twice, accepting the new
+validator only when Depth:0, GET and a second Depth:0 all return the same
+strong ETag. If they cannot agree (including transformed weak GET during
+revalidation), it stops with the observed validators in the error. A
+persistent disagreement is a real unresolved conflict, not a reason to
+disable ETag protection. Settings reads still permit weak or missing ETags.
+Conditional PUT, MOVE and DELETE and pre-push settlement are unchanged.
+Check direct Nextcloud vs Cloudflare with identity encoding, let other
+clients finish saving and retry. Never bypass conditional writes.
 
 ## Health / operations
 
@@ -371,7 +471,8 @@ the pins and this matrix. Existing integration branches require manual review.
 | --- | --- | --- | --- |
 | 0.1.2 | 1.25.2 source | previously tested | developer/local build |
 | 0.1.3 | 1.25.2 source | archive lifecycle + prior regression suite | official 1.25.2 image validated by release workflow |
-| 0.1.4 | 1.25.2 source | unchanged sync engine; container identity and migration regression added | official 1.25.2 image and permission tests in release workflow; confirm green before deployment |
+| 0.1.4 | 1.25.2 source | unchanged sync engine; container identity and ownership regression added | official 1.25.2 image and permission tests in release workflow |
+| 0.1.5 | 1.25.2 source | bounded ETag revalidation, explicit orphan migration | release workflow verifies official server and container; confirm green before deployment |
 
 TaskNotes is not pinned to a single plugin release: static configuration and
 the documented tags schema are supported. Live Nextcloud/Cloudflare and the

@@ -80,6 +80,7 @@ type testDAV struct {
 	fail         bool
 	getTag       func(string) string
 	depthZeroTag func(string) string
+	listingTag   func(string) string
 }
 
 func (d *testDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -114,7 +115,11 @@ func (d *testDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprint(w, "<d:response><d:href>/Tasks/")
 			xml.EscapeText(w, []byte(n))
 			fmt.Fprint(w, "</d:href><d:propstat><d:prop><d:resourcetype/><d:getetag>")
-			xml.EscapeText(w, []byte(f.ETag))
+			tag := f.ETag
+			if d.listingTag != nil {
+				tag = d.listingTag(tag)
+			}
+			xml.EscapeText(w, []byte(tag))
 			fmt.Fprint(w, "</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>")
 		}
 		fmt.Fprint(w, "</d:multistatus>")
@@ -483,5 +488,43 @@ func TestDAVConditionalWriteFailure(t *testing.T) {
 	}
 	if string(d.files["A.md"].Data) != "original" {
 		t.Fatal("write conflict lost original")
+	}
+}
+
+func TestDAVStaleListingRevalidatedWithoutWeakeningMutation(t *testing.T) {
+	d := &testDAV{files: map[string]davFile{}, listingTag: func(string) string { return `"old"` }}
+	for i := 0; i < 153; i++ {
+		d.files[fmt.Sprintf("Task-%03d.md", i)] = davFile{`"current"`, []byte("current")}
+	}
+	hs := httptest.NewServer(d)
+	defer hs.Close()
+	dav := DAV{Root: hs.URL + "/Tasks/", Username: "user", Password: "pass", allowHTTP: true}
+	snap, err := dav.snapshot(context.Background())
+	if err != nil || len(snap) != 153 || snap["Task-000.md"].ETag != `"current"` {
+		t.Fatalf("inventory: %d %v", len(snap), err)
+	}
+	before := davFile{`"old"`, []byte("current")}
+	after := []byte("overwrite")
+	if err := applyDAVMutation(context.Background(), dav, davMutation{Path: "Task-000.md", Before: &before, After: &after}); err == nil || d.writes != 0 {
+		t.Fatal("stale validator allowed write")
+	}
+}
+
+func TestDAVInventoryUnstableRevalidation(t *testing.T) {
+	d := &testDAV{files: map[string]davFile{"A.md": {`"current"`, []byte("current")}}, listingTag: func(string) string { return `"old"` }}
+	calls := 0
+	d.depthZeroTag = func(string) string {
+		calls++
+		if calls%2 == 0 {
+			return `"racing"`
+		}
+		return `"current"`
+	}
+	hs := httptest.NewServer(d)
+	defer hs.Close()
+	dav := DAV{Root: hs.URL + "/Tasks/", Username: "user", Password: "pass", allowHTTP: true}
+	_, err := dav.snapshot(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "revalidation failed") || !strings.Contains(err.Error(), "racing") || calls != 4 {
+		t.Fatalf("expected bounded error with diagnostics: %v calls=%d", err, calls)
 	}
 }

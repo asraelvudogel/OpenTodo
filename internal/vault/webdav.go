@@ -194,6 +194,15 @@ func (d DAV) fileETag(ctx context.Context, raw string) (string, error) {
 	return tag, nil
 }
 
+// davInventoryMismatch distinguishes validator disagreement from transport errors.
+type davInventoryMismatch struct {
+	raw, listed, observed string
+}
+
+func (e *davInventoryMismatch) Error() string {
+	return fmt.Sprintf("WebDAV %s: ETag changed during inventory (listed=%q observed=%q)", e.raw, e.listed, e.observed)
+}
+
 // readTask accepts reads without strong HTTP validators. If a strong DAV
 // validator was seen before the read, confirm it afterwards before using it
 // for a write. Never strip W/ or invent a validator from the content.
@@ -205,7 +214,7 @@ func (d DAV) readTask(ctx context.Context, raw, listed string) (davFile, bool, e
 	if strongETag(listed) {
 		if strongETag(f.ETag) {
 			if f.ETag != listed {
-				return davFile{}, false, fmt.Errorf("WebDAV GET %s: ETag changed during inventory", raw)
+				return davFile{}, false, &davInventoryMismatch{raw, listed, f.ETag}
 			}
 		} else {
 			confirmed, err := d.fileETag(ctx, raw)
@@ -214,13 +223,46 @@ func (d DAV) readTask(ctx context.Context, raw, listed string) (davFile, bool, e
 			}
 			if strongETag(confirmed) {
 				if confirmed != listed {
-					return davFile{}, false, fmt.Errorf("WebDAV PROPFIND %s: ETag changed during inventory", raw)
+					return davFile{}, false, &davInventoryMismatch{raw, listed, confirmed}
 				}
 				f.ETag = listed
 			}
 		}
 	}
 	return f, true, nil
+}
+
+// readInventoryTask alone may discard a stale directory listing. Mutation and
+// journal replay must continue to use the original strong validator.
+func (d DAV) readInventoryTask(ctx context.Context, raw, listed string) (davFile, bool, error) {
+	f, exists, err := d.readTask(ctx, raw, listed)
+	var mismatch *davInventoryMismatch
+	if !errors.As(err, &mismatch) {
+		return f, exists, err
+	}
+	var before, after, got string
+	for attempt := 0; attempt < 2; attempt++ {
+		before, err = d.fileETag(ctx, raw)
+		if err != nil {
+			return davFile{}, false, err
+		}
+		f, exists, err = d.get(ctx, raw)
+		if err != nil {
+			return davFile{}, false, err
+		}
+		if !exists {
+			return davFile{}, false, fmt.Errorf("WebDAV %s: file disappeared during inventory", raw)
+		}
+		got = f.ETag
+		after, err = d.fileETag(ctx, raw)
+		if err != nil {
+			return davFile{}, false, err
+		}
+		if strongETag(before) && before == got && got == after {
+			return f, true, nil
+		}
+	}
+	return davFile{}, false, fmt.Errorf("%w; revalidation failed (probe_before=%q GET=%q probe_after=%q)", mismatch, before, got, after)
 }
 
 func (d DAV) snapshot(ctx context.Context) (davSnapshot, error) {
@@ -331,7 +373,7 @@ func (d DAV) snapshot(ctx context.Context) (davSnapshot, error) {
 			if err != nil {
 				return err
 			}
-			f, exists, err := d.readTask(ctx, target, etag)
+			f, exists, err := d.readInventoryTask(ctx, target, etag)
 			if err != nil {
 				return err
 			}
@@ -616,6 +658,16 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 	set, _, err := LoadTNSettings(tasks)
 	if err != nil {
 		return nil, err
+	}
+	if o.Sync.TaskNotesImportOrphans && !st.Initialized {
+		// Identity migration necessarily updates Markdown. Refuse before any
+		// server-side creation when the original cannot be safely replaced.
+		for p, f := range before {
+			front := ParseFront(string(f.Data))
+			if !archivePath(p) && set.isTaskNote(front) && !set.archived(front) && front.str(keyID) != "" && !strongETag(f.ETag) {
+				return nil, fmt.Errorf("orphan migration refused: %s has no strong ETag for conditional identity replacement", p)
+			}
+		}
 	}
 	for _, p := range st.TaskNotes.Notes {
 		if f, ok := before[p]; ok && !set.isTaskNote(ParseFront(string(f.Data))) {

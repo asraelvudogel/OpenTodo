@@ -1,0 +1,1 @@
+TaskNotes Bridge 0.1.5: retry stale WebDAV listing validators with bounded independent file probes, report observed ETags and retain strict conditional mutations. Add explicit fresh-account orphan-ID migration with dry-run, duplicate and existing-state safeguards, and document SSD bind mounts and safe upgrades.

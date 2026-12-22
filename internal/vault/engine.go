@@ -32,10 +32,11 @@ func (e *LimitError) Error() string { return e.Msg }
 // Options configure one sync.
 type Options struct {
 	// TaskNotesOnly skips project and standalone-note output.
-	TaskNotesOnly      bool
-	ObsidianVaultName  string
-	TaskNotesVaultPath string
-	TaskNotesArchive   bool
+	TaskNotesOnly          bool
+	ObsidianVaultName      string
+	TaskNotesVaultPath     string
+	TaskNotesArchive       bool
+	TaskNotesImportOrphans bool
 	// MaxDeletes caps destructive actions per run in TaskNotes-only mode.
 	MaxDeletes int
 	Dir        string
@@ -237,6 +238,9 @@ func Sync(ctx context.Context, o Options) (*Report, error) {
 		return nil, err
 	}
 	if err := e.checkNoteLimits(); err != nil {
+		return nil, err
+	}
+	if err := e.prepareOrphanImport(); err != nil {
 		return nil, err
 	}
 	e.matchNotes()

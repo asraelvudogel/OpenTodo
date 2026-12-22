@@ -1,0 +1,3 @@
+- [x] Implement bounded inventory revalidation and mismatch diagnostics
+- [x] Implement explicit orphan migration with fresh-state guard
+- [x] Add regression tests and deployment documentation

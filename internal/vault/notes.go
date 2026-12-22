@@ -46,6 +46,7 @@ type notesState struct {
 	fresh       map[string]string    // note path → id of the task this run creates
 	restore     map[string]bool      // task ids whose deleted note is written again
 	resumed     map[string]bool      // task ids whose note left the archive this run
+	orphans     map[string]string    // explicitly migrated path → new id
 	linked      int                  // notes tracked for the first time this run
 }
 
@@ -160,6 +161,13 @@ func (e *engine) matchNotes() {
 	for _, p := range sortedKeys(ns.notes) {
 		n := ns.notes[p]
 		id := n.f.str(keyID)
+		if replacement := ns.orphans[p]; replacement != "" {
+			if e.app.Get("task", replacement) == nil {
+				// Leave unmatched so mergeNotes creates the deterministic ID.
+				continue
+			}
+			id = replacement
+		}
 		if e.o.TaskNotesArchive && archivePath(p) && e.st.TaskNotes.Notes[id] == "" {
 			n.skip = true
 			if id != "" {

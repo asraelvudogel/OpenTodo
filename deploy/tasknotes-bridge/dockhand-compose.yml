@@ -18,7 +18,7 @@ services:
       timeout: 5s
       retries: 3
   tasknotes-bridge:
-    image: ${BRIDGE_IMAGE:-ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.4}
+    image: ${BRIDGE_IMAGE:-ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.5}
     deploy:
       replicas: ${BRIDGE_REPLICAS:-0}
     restart: unless-stopped
@@ -38,6 +38,7 @@ services:
       WEBDAV_USERNAME: ${WEBDAV_USERNAME:-}
       WEBDAV_PASSWORD: ${WEBDAV_PASSWORD:-}
       OBSIDIAN_VAULT_NAME: ${OBSIDIAN_VAULT_NAME:-}
+      TASKNOTES_IMPORT_ORPHANS: ${TASKNOTES_IMPORT_ORPHANS:-false}
       TASKNOTES_DRY_RUN: ${TASKNOTES_DRY_RUN:-true}
       TASKNOTES_MAX_DELETES: ${TASKNOTES_MAX_DELETES:-0}
       SYNC_INTERVAL_SECONDS: ${SYNC_INTERVAL_SECONDS:-30}
