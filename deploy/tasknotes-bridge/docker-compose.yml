@@ -27,6 +27,8 @@ services:
       opentodo:
         condition: service_healthy
     environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
       OPENTODO_URL: http://opentodo:8080
       OPENTODO_TOKEN: ${OPENTODO_TOKEN:-}
       WEBDAV_TASKS_URL: ${WEBDAV_TASKS_URL:-}
@@ -47,6 +49,8 @@ services:
     tmpfs:
       - /tmp:mode=1777,size=512m
     cap_drop: [ALL]
+    # Used only during volume initialization and privilege drop.
+    cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID]
     security_opt: ["no-new-privileges:true"]
 volumes:
   opentodo-data:

@@ -6,16 +6,16 @@ RUN go mod download
 COPY cmd/ot/ cmd/ot/
 COPY internal/ internal/
 COPY skills/ skills/
-ARG BRIDGE_VERSION=0.1.3
+ARG BRIDGE_VERSION=0.1.4
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=tasknotes-bridge-v${BRIDGE_VERSION}" -o /ot ./cmd/ot
 
 FROM alpine:3.24
-RUN apk add --no-cache ca-certificates tzdata util-linux jq curl && addgroup -S bridge && adduser -S -G bridge bridge && mkdir -p /data/bridge && chown -R bridge:bridge /data
+RUN apk add --no-cache ca-certificates tzdata util-linux jq curl su-exec && addgroup -g 1000 bridge && adduser -D -H -u 1000 -G bridge bridge && mkdir -p /data/bridge && chown -R bridge:bridge /data
 COPY --from=build /ot /usr/local/bin/ot
+COPY deploy/tasknotes-bridge/bootstrap.sh /bootstrap.sh
 COPY deploy/tasknotes-bridge/entrypoint.sh /entrypoint.sh
 COPY deploy/tasknotes-bridge/healthcheck.sh /healthcheck.sh
-RUN chmod 755 /entrypoint.sh /healthcheck.sh
-USER bridge
-ENV OPENTODO_CONFIG=/data/config.json TZ=Europe/Berlin
-HEALTHCHECK --interval=30s --timeout=20s --start-period=5m --retries=3 CMD ["/healthcheck.sh"]
-ENTRYPOINT ["/entrypoint.sh"]
+RUN chmod 755 /bootstrap.sh /entrypoint.sh /healthcheck.sh
+ENV OPENTODO_CONFIG=/data/config.json TZ=Europe/Berlin PUID=1000 PGID=1000
+HEALTHCHECK --interval=30s --timeout=20s --start-period=5m --retries=3 CMD ["/bootstrap.sh", "--healthcheck"]
+ENTRYPOINT ["/bootstrap.sh"]

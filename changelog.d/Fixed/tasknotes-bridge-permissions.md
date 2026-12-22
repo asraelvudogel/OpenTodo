@@ -1,0 +1,1 @@
+TaskNotes Bridge 0.1.4 supports configurable non-root PUID/PGID and automatically migrates ownership of its existing Docker data volume before sync. Health probes drop privileges without changing ownership.

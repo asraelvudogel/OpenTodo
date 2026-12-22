@@ -1,0 +1,3 @@
+- [x] Add numeric identity and safe privilege drop
+- [x] Update both Compose variants, image metadata and docs
+- [x] Add isolated container permission regression tests to release CI

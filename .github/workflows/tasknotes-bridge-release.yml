@@ -39,6 +39,8 @@ jobs:
         run: |
           docker build -f deploy/tasknotes-bridge/Dockerfile -t bridge-ci .
           docker run --rm --entrypoint ot bridge-ci version
+      - name: Bridge permissions and identity regression
+        run: sh deploy/tasknotes-bridge/test-permissions.sh bridge-ci
   publish:
     needs: test
     if: github.repository == 'asraelvudogel/OpenTodo' && github.ref == 'refs/heads/tasknotes-webdav' && github.event_name != 'pull_request'

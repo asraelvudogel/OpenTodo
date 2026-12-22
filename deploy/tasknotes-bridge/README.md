@@ -1,4 +1,4 @@
-# OpenTodo TaskNotes Bridge — v0.1.3 (experimental)
+# OpenTodo TaskNotes Bridge — v0.1.4 (experimental)
 
 AGPL-3.0; based on OpenTodo upstream. The server and mobile app remain unchanged.
 This is a pre-release: use a disposable Vault and test account first.
@@ -250,7 +250,7 @@ does not consume the cap. Retain the local deletion backup and conflict files.
 Use **dockhand-compose.yml**, not the developer docker-compose.yml. Copy its
 raw contents from the fork into Dockhand's Compose editor. Set variables in
 the stack's environment UI using .env.example as reference; do not commit
-secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.3`
+secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.4`
 (only available after the GitHub Actions publisher succeeds; private packages
 require registry credentials configured in Dockhand). OpenTodo is pinned to
 the official image `ghcr.io/opentodoapp/opentodo:1.25.2`, internal port 8080,
@@ -283,6 +283,41 @@ runs on a different host, with a firewall; otherwise keep loopback.
    rollback requires the matching backup, not merely an older image tag.
    Do not roll back archive-aware bridge state into 0.1.2 without restoring
    a matching pre-upgrade state and file backup.
+
+## Container user and volume permissions (0.1.4)
+
+Set the numeric Linux user and group in Dockhand's stack environment:
+
+```dotenv
+PUID=1000
+PGID=1000
+BRIDGE_IMAGE=ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.4
+```
+
+The defaults are 1000:1000. Use the actual numeric UID/GID of your intended
+host user if a bind mount is used. Neither zero nor negative IDs are allowed.
+The bootstrap starts briefly as root to initialize the dedicated bridge
+volume, changes only mismatching owners (including files created by older
+versions), then uses su-exec to drop privileges and supplementary groups.
+Sync and health checks always run as the configured non-root identity. The
+read-only root filesystem and no-new-privileges remain enabled; the Compose
+files grant only CHOWN, DAC_OVERRIDE, SETUID and SETGID for bootstrap.
+The Docker healthcheck never repairs ownership or modifies the volume.
+
+**Upgrade from 0.1.3:** stop the old bridge, back up both volumes, replace the
+Compose file with the 0.1.4 version (including its cap_add section), preserve
+the exact volume names, set PUID/PGID and the new BRIDGE_IMAGE tag, and
+redeploy. Remove any temporary bridge-permissions service. The bridge
+migrates only ownership of /data (the dedicated bridge-data volume); it
+does not modify the OpenTodo volume or sync-state contents. Run with
+TASKNOTES_DRY_RUN=true first. Do not mount the server's data or arbitrary
+host directories at the bridge's /data. Only one bridge may use this volume.
+
+For already provisioned volumes a numeric Docker `user: "1000:1000"` matching
+PUID/PGID is supported; such a rootless start cannot repair permissions.
+NFS root squash, read-only bind mounts and filesystems that forbid chown
+require administrator-side ownership repair. The bootstrap fails instead
+of running synchronization as root or opening permissions to everyone.
 
 ## Health / operations
 
@@ -335,7 +370,8 @@ the pins and this matrix. Existing integration branches require manual review.
 | Bridge | OpenTodo upstream basis | Local Go/real API suite | Published image compatibility |
 | --- | --- | --- | --- |
 | 0.1.2 | 1.25.2 source | previously tested | developer/local build |
-| 0.1.3 | 1.25.2 source | archive lifecycle + prior regression suite | official 1.25.2 image check in release workflow; confirm green before deployment |
+| 0.1.3 | 1.25.2 source | archive lifecycle + prior regression suite | official 1.25.2 image validated by release workflow |
+| 0.1.4 | 1.25.2 source | unchanged sync engine; container identity and migration regression added | official 1.25.2 image and permission tests in release workflow; confirm green before deployment |
 
 TaskNotes is not pinned to a single plugin release: static configuration and
 the documented tags schema are supported. Live Nextcloud/Cloudflare and the
