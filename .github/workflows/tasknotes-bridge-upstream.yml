@@ -1,0 +1,85 @@
+name: TaskNotes Bridge upstream integration
+on:
+  schedule:
+    - cron: '43 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+concurrency:
+  group: tasknotes-bridge-upstream
+  cancel-in-progress: false
+jobs:
+  integrate:
+    if: github.repository == 'asraelvudogel/OpenTodo'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: tasknotes-webdav
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Detect upstream release and merge into isolated branch
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag=$(gh api repos/OpenTodoApp/OpenTodo/releases/latest --jq .tag_name)
+          version=${tag#v}
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$version" = "$(cat deploy/tasknotes-bridge/UPSTREAM_VERSION)" ]; then exit 0; fi
+          branch="bridge-integration/$version"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null 2>&1; then
+            echo "Integration branch already exists; review its PR or issue."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags https://github.com/OpenTodoApp/OpenTodo.git "refs/tags/$tag"
+          git switch -c "$branch"
+          git merge --no-edit FETCH_HEAD
+          printf '%s\n' "$version" > deploy/tasknotes-bridge/UPSTREAM_VERSION
+          git commit -am "Test compatibility with OpenTodo $version"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      - if: steps.upstream.outputs.changed == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - if: steps.upstream.outputs.changed == 'true'
+        name: Compatibility checks
+        env:
+          VERSION: ${{ steps.upstream.outputs.version }}
+        run: |
+          set -eu
+          go test ./internal/vault ./internal/cli
+          go build -trimpath ./cmd/ot
+          docker run -d --name bridge-ci-server -p 127.0.0.1:18082:8080 -e OPENTODO_SETUP_TOKEN=bridge-ci-disposable-setup ghcr.io/opentodoapp/opentodo:"$VERSION"
+          trap 'docker logs bridge-ci-server; docker rm -fv bridge-ci-server' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:18082/healthz >/dev/null && break; sleep 2; done
+          BRIDGE_TEST_DISPOSABLE_SERVER=http://127.0.0.1:18082 BRIDGE_TEST_SERVER_VERSION="$VERSION" go test ./internal/vault -run '^TestBridgeArchiveLifecycle$' -count=1
+          docker build -f deploy/tasknotes-bridge/Dockerfile -t bridge-ci .
+      - if: steps.upstream.outputs.changed == 'true'
+        name: Create review PR, never merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.upstream.outputs.branch }}
+          VERSION: ${{ steps.upstream.outputs.version }}
+        run: |
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/$BRANCH"
+          gh pr create --base tasknotes-webdav --head "$BRANCH" --title "Bridge compatibility: OpenTodo $VERSION" --body "Isolated upstream merge and compatibility tests passed. Review upstream changes, update the bridge release version and compatibility matrix before merging. No deployment."
+      - if: failure()
+        name: Report failure (deduplicated)
+        env:
+          VERSION: ${{ steps.upstream.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Bridge upstream integration failed: ${VERSION:-release detection}"
+          existing=$(gh issue list --state open --search "in:title $title" --json title --jq '.[].title' | grep -Fx "$title" || true)
+          if [ -z "$existing" ]; then
+            gh issue create --title "$title" --body "Review the merge/test failure: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. No production deployment or automatic merge was performed."
+          fi

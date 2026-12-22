@@ -1,0 +1,89 @@
+name: TaskNotes Bridge test and publish
+on:
+  push:
+    branches: [tasknotes-webdav]
+    paths:
+      - 'internal/vault/**'
+      - 'internal/cli/**'
+      - 'deploy/tasknotes-bridge/**'
+      - '.github/workflows/tasknotes-bridge-release.yml'
+  workflow_dispatch:
+  pull_request:
+    branches: [tasknotes-webdav]
+permissions:
+  contents: read
+concurrency:
+  group: tasknotes-bridge-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - run: go test ./internal/vault ./internal/cli
+      - run: go build -trimpath ./cmd/ot
+      - run: sh deploy/tasknotes-bridge/test-health.sh
+      - run: docker compose --env-file deploy/tasknotes-bridge/.env.example -f deploy/tasknotes-bridge/dockhand-compose.yml config --quiet
+      - name: Official server compatibility and archive lifecycle
+        run: |
+          set -eu
+          version=$(cat deploy/tasknotes-bridge/UPSTREAM_VERSION)
+          docker run -d --name bridge-ci-server -p 127.0.0.1:18082:8080 -e OPENTODO_SETUP_TOKEN=bridge-ci-disposable-setup ghcr.io/opentodoapp/opentodo:"$version"
+          trap 'docker logs bridge-ci-server; docker rm -fv bridge-ci-server' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:18082/healthz >/dev/null && break; sleep 2; done
+          BRIDGE_TEST_DISPOSABLE_SERVER=http://127.0.0.1:18082 BRIDGE_TEST_SERVER_VERSION="$version" go test ./internal/vault -run '^TestBridgeArchiveLifecycle$' -count=1
+      - name: Build container and verify CLI
+        run: |
+          docker build -f deploy/tasknotes-bridge/Dockerfile -t bridge-ci .
+          docker run --rm --entrypoint ot bridge-ci version
+  publish:
+    needs: test
+    if: github.repository == 'asraelvudogel/OpenTodo' && github.ref == 'refs/heads/tasknotes-webdav' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Check release tag
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat deploy/tasknotes-bridge/VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh release view "bridge-v$version" >/dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.version.outputs.publish == 'true'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
+      - if: steps.version.outputs.publish == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - if: steps.version.outputs.publish == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - if: steps.version.outputs.publish == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: deploy/tasknotes-bridge/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: BRIDGE_VERSION=${{ steps.version.outputs.version }}
+          tags: ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:${{ steps.version.outputs.version }}
+          labels: org.opencontainers.image.source=https://github.com/asraelvudogel/OpenTodo
+      - if: steps.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "bridge-v$VERSION" --target "$GITHUB_SHA" --title "TaskNotes Bridge $VERSION" --notes "Tested against OpenTodo $(cat deploy/tasknotes-bridge/UPSTREAM_VERSION). Image: ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:$VERSION. Follow Dockhand instructions; no automatic deployment." --prerelease --latest=false
