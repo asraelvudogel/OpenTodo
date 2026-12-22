@@ -74,13 +74,15 @@ func TestTaskNotesOnlyCRUD(t *testing.T) {
 }
 
 type testDAV struct {
-	files        map[string]davFile
-	version      int
-	writes       int
-	fail         bool
-	getTag       func(string) string
-	depthZeroTag func(string) string
-	listingTag   func(string) string
+	files            map[string]davFile
+	version          int
+	writes           int
+	fail             bool
+	getTag           func(string) string
+	depthZeroTag     func(string) string
+	listingTag       func(string) string
+	locked           map[string]bool
+	mutationAttempts map[string]int
 }
 
 func (d *testDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -138,6 +140,13 @@ func (d *testDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Write(f.Data)
 	case "PUT", "DELETE":
+		if d.mutationAttempts != nil {
+			d.mutationAttempts[p]++
+		}
+		if d.locked[p] {
+			w.WriteHeader(423)
+			return
+		}
 		if d.fail {
 			w.WriteHeader(503)
 			return

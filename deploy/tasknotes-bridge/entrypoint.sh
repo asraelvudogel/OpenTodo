@@ -51,16 +51,32 @@ while :; do
     reason=temporary-failure
     if grep -qi 'deletion guard\|deletion cap' "$err" "$out"; then reason=deletion-guard
     elif grep -Eqi 'HTTP (401|403)|unauthorized|forbidden|invalid token|credentials|authentication' "$err" "$out"; then reason=authentication
-    elif grep -Eqi 'conflict|changed during|pending journal' "$err" "$out"; then reason=conflict
+    elif grep -Eqi 'file-locked|HTTP 423' "$err" "$out"; then reason=file-locked
+    elif grep -Eqi 'conflict|changed during|pending journal|HTTP 412' "$err" "$out"; then reason=conflict
     elif grep -Eqi 'refused|unknown.field|newer ot|incompatible' "$err" "$out"; then reason=compatibility
     elif grep -Eqi 'not found|configuration|invalid WebDAV|HTTP 404' "$err" "$out"; then reason=configuration
     fi
     # Error details for the operator; never log JSON reports or credentials.
     cat "$err" >&2
-    echo "Bridge sync failed ($reason); state retained. Retrying after interval." >&2
+    if [ "$reason" = file-locked ]; then
+      echo "Bridge sync deferred (file-locked); state retained. Pending mutations retry when due." >&2
+    else
+      echo "Bridge sync failed ($reason); state retained. Retrying after interval." >&2
+    fi
   fi
-  jq -n --arg reason "$reason" --arg mode "$mode" --argjson start "$started" --argjson success "$last" --argjson real "$last_real" --argjson failures "$failures" --argjson conflicts "$conflicts" --argjson warnings "$warnings" \
-    '{reason:$reason,mode:$mode,last_attempt:$start,last_success:$success,last_real_sync:$real,consecutive_failures:$failures,conflicts:$conflicts,warnings:$warnings}' > "$status.tmp"
+  # The progress sidecar contains only indexes, completion and retry times.
+  # Never read or log pending.json (it holds task contents).
+  locked=0
+  next_retry=0
+  pending=0
+  progress=/data/bridge/pending-progress.json
+  if [ -f /data/bridge/pending.json ] && [ -r "$progress" ]; then
+    locked=$(jq -er '[.entries[] | select(.done != true and (.attempts // 0) > 0)] | length' "$progress" 2>/dev/null || echo 0)
+    pending=$(jq -er '[.entries[] | select(.done != true)] | length' "$progress" 2>/dev/null || echo 0)
+    next_retry=$(jq -er '[.entries[] | select(.done != true and (.retry_at // 0) > 0) | .retry_at] | min // 0' "$progress" 2>/dev/null || echo 0)
+  fi
+  jq -n --argjson locked "$locked" --argjson pending "$pending" --argjson retry "$next_retry" --arg reason "$reason" --arg mode "$mode" --argjson start "$started" --argjson success "$last" --argjson real "$last_real" --argjson failures "$failures" --argjson conflicts "$conflicts" --argjson warnings "$warnings" \
+    '{reason:$reason,mode:$mode,last_attempt:$start,last_success:$success,last_real_sync:$real,consecutive_failures:$failures,conflicts:$conflicts,warnings:$warnings,locked_mutations:$locked,pending_mutations:$pending,next_retry_at:$retry}' > "$status.tmp"
   mv -f "$status.tmp" "$status"
   sleep "$interval" & wait $!
 done

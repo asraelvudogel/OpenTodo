@@ -1,4 +1,4 @@
-# OpenTodo TaskNotes Bridge — v0.1.5 (experimental)
+# OpenTodo TaskNotes Bridge — v0.1.6 (experimental)
 
 AGPL-3.0; based on OpenTodo upstream. The server and mobile app remain unchanged.
 This is a pre-release: use a disposable Vault and test account first.
@@ -7,7 +7,8 @@ This is a pre-release: use a disposable Vault and test account first.
 
 - [Installation in Dockhand](#docker--dockhand-no-ssh-no-local-build)
 - [SSD bind mount](#prepared-ssd-bind-mount)
-- [Upgrade and migration](#upgrading-to-015)
+- [Upgrade and locked files](#upgrading-to-016)
+- [Migration](#upgrading-to-015)
 - [All supported properties and limitations](#property-mapping-012)
 - [Wikilinks and attachments](#wikilinks-and-attachments)
 - [Health and troubleshooting](#health--operations)
@@ -182,7 +183,7 @@ transaction. Follow recovery rather than deleting state.
 
 ## Recovery
 
-Do not delete bridge-data or pending.json to resolve a conflict. Stop the bridge,
+Do not delete bridge-data, pending.json or pending-progress.json to resolve a conflict. Stop the bridge,
 back up its volume and both servers; inspect pending.json (includes task content)
 and compare its before/after with the current remote file. For transient failures
 the same journal replays automatically. A changed ETag/content fails closed;
@@ -260,7 +261,7 @@ does not consume the cap. Retain the local deletion backup and conflict files.
 Use **dockhand-compose.yml**, not the developer docker-compose.yml. Copy its
 raw contents from the fork into Dockhand's Compose editor. Set variables in
 the stack's environment UI using .env.example as reference; do not commit
-secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.5`
+secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.6`
 (only available after the GitHub Actions publisher succeeds; private packages
 require registry credentials configured in Dockhand). OpenTodo is pinned to
 the official image `ghcr.io/opentodoapp/opentodo:1.25.2`, internal port 8080,
@@ -301,7 +302,7 @@ Set the numeric Linux user and group in Dockhand's stack environment:
 ```dotenv
 PUID=1000
 PGID=1000
-BRIDGE_IMAGE=ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.5
+BRIDGE_IMAGE=ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.6
 ```
 
 The defaults are 1000:1000. Use the actual numeric UID/GID of your intended
@@ -363,6 +364,51 @@ must also be writable by that identity. Use UID 1000 in the Dockhand console
 if the bridge runs as UID 1000. Do not run ot as root.
 If the mount rejects chown, the explicit non-root user avoids the bootstrap
 ownership migration; do not make the directory world-writable.
+
+## Upgrading to 0.1.6
+
+Stop the bridge, back up the entire existing data directory, Nextcloud and
+OpenTodo, then update only BRIDGE_IMAGE to 0.1.6 after successful release CI.
+The configured 1.25.2 server stays unchanged. If a valid pending journal exists
+from 0.1.5, the new bridge resumes it automatically when run in real sync mode.
+Do not reset state or delete a journal. With a pending journal a dry-run is
+intentionally refused; review the existing already approved plan first.
+Without a pending journal, use dry-run before enabling writes as usual.
+
+### HTTP 423 Locked
+
+When a conditional PUT, DELETE or MOVE (including its final archive-tag PUT)
+returns HTTP 423, that mutation is deferred. Other disjoint paths in the same
+already approved journal can publish. Retry delays start at 30 seconds, double
+up to a maximum of 600 seconds and survive a bridge restart. The worker polls
+at SYNC_INTERVAL_SECONDS; an actual retry occurs at or after its deadline.
+The bridge never sends UNLOCK or bypasses ETags, and only HTTP 423 is deferrable.
+Other errors (including HTTP 412, HTTP 401/403 and conflicting new bytes) stop
+the journal for review or retry as before. If a locked file changes before its
+retry, conditional checks refuse to overwrite those changes.
+
+The private `pending-progress.json` sidecar is bound to the exact
+`pending.json` and records successful mutations, attempts and retry deadlines.
+Both files must be kept together with the existing state and backed up while the
+bridge is stopped. A completed mutation is not replayed after its checkpoint;
+interruption before a checkpoint uses the existing idempotent conditional replay.
+The committed sync state and cursor advance only when the whole approved plan
+is published. No new sync plan is generated while any mutation remains pending:
+related tasks may refer to a still-pending file until the batch finishes.
+Locks during inventory or settings reads cannot safely be skipped; an incomplete
+inventory is never interpreted as deletion. The prior approved deletion cap
+still applies to the journal; changing the cap does not cancel already approved
+mutations. Do not downgrade with a pending journal, since older versions do
+not understand its progress sidecar.
+
+The normal health file now includes `locked_mutations`, `pending_mutations`
+and `next_retry_at` (Unix seconds, 0 when none). `file-locked` is an explicit
+unhealthy state even on the first import. A lock during inventory may show zero
+known pending mutations because no complete plan exists. Docker health status
+does not itself restart the container; do not configure external autoheal to
+restart it for this condition. Check Nextcloud's logs and wait for the lock to
+expire or resolve it through Nextcloud. Do not remove pending files or clear
+Redis/database locks blindly.
 
 ## Upgrading to 0.1.5
 
@@ -472,7 +518,8 @@ the pins and this matrix. Existing integration branches require manual review.
 | 0.1.2 | 1.25.2 source | previously tested | developer/local build |
 | 0.1.3 | 1.25.2 source | archive lifecycle + prior regression suite | official 1.25.2 image validated by release workflow |
 | 0.1.4 | 1.25.2 source | unchanged sync engine; container identity and ownership regression added | official 1.25.2 image and permission tests in release workflow |
-| 0.1.5 | 1.25.2 source | bounded ETag revalidation, explicit orphan migration | release workflow verifies official server and container; confirm green before deployment |
+| 0.1.5 | 1.25.2 source | bounded ETag revalidation, explicit orphan migration | release workflow verifies official server and container |
+| 0.1.6 | 1.26.0 upstream merged into branch | durable 423 deferral, conditional publication and recovery | official server pin remains 1.25.2; confirm release CI before deployment |
 
 TaskNotes is not pinned to a single plugin release: static configuration and
 the documented tags schema are supported. Live Nextcloud/Cloudflare and the

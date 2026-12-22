@@ -66,13 +66,22 @@ func (d DAV) request(ctx context.Context, method, raw string, body []byte, heade
 	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return copy.Do(req)
 }
+
+type davHTTPError struct {
+	Method, Path string
+	Status       int
+}
+
+func (e *davHTTPError) Error() string {
+	return fmt.Sprintf("WebDAV %s %s: HTTP %d %s", e.Method, e.Path, e.Status, http.StatusText(e.Status))
+}
 func davStatus(r *http.Response, allowed ...int) error {
 	for _, s := range allowed {
 		if r.StatusCode == s {
 			return nil
 		}
 	}
-	return fmt.Errorf("WebDAV %s %s: HTTP %d %s", r.Request.Method, r.Request.URL.EscapedPath(), r.StatusCode, http.StatusText(r.StatusCode))
+	return &davHTTPError{r.Request.Method, r.Request.URL.EscapedPath(), r.StatusCode}
 }
 func readLimited(r io.Reader, limit int64) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, limit+1))
@@ -504,7 +513,7 @@ func applyDAVMutation(ctx context.Context, d DAV, m davMutation) error {
 	return davStatus(r, 200, 201, 204)
 }
 
-func (o DAVOptions) publish(ctx context.Context, j davJournal) error {
+func (o DAVOptions) publish(ctx context.Context, j davJournal, raw []byte) error {
 	if j.Binding != o.binding() {
 		return fmt.Errorf("pending journal belongs to another account or folder")
 	}
@@ -524,21 +533,8 @@ func (o DAVOptions) publish(ctx context.Context, j davJournal) error {
 	} else {
 		o.DAV.ArchiveURL = ""
 	} // legacy journal always addressed the active folder
-	for _, m := range j.Mutations {
-		if m.MoveTo != "" {
-			if err := applyDAVMove(ctx, o.DAV, m); err != nil {
-				return err
-			}
-			continue
-		}
-		if m.After == nil && m.Before != nil {
-			if err := writeAtomic(filepath.Join(o.DataDir, "deleted", hashOf(m.Before.Data)+".md"), m.Before.Data); err != nil {
-				return err
-			}
-		}
-		if err := applyDAVMutation(ctx, o.DAV, m); err != nil {
-			return err
-		}
+	if err := o.publishMutations(ctx, j, raw); err != nil {
+		return err
 	}
 	if len(j.Conflicts) > 0 {
 		name := filepath.Join(o.DataDir, "conflicts", hashOf(j.Conflicts)+".md")
@@ -549,7 +545,11 @@ func (o DAVOptions) publish(ctx context.Context, j davJournal) error {
 	if err := writeAtomic(StatePath(o.DataDir), j.State); err != nil {
 		return err
 	}
-	return os.Remove(filepath.Join(o.DataDir, "pending.json"))
+	if err := os.Remove(filepath.Join(o.DataDir, "pending.json")); err != nil {
+		return err
+	}
+	// Remove progress only after the journal is no longer pending.
+	return removeDAVProgress(o.DataDir)
 }
 
 // SyncDAV runs the existing engine against a private per-cycle snapshot. Only
@@ -589,13 +589,13 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 	journalPath := filepath.Join(o.DataDir, "pending.json")
 	if b, err := os.ReadFile(journalPath); err == nil {
 		if o.Sync.DryRun {
-			return nil, fmt.Errorf("pending publish exists; dry run cannot resume it")
+			return nil, fmt.Errorf("pending journal exists; dry run cannot resume it")
 		}
 		var j davJournal
 		if err = json.Unmarshal(b, &j); err != nil {
 			return nil, err
 		}
-		if err = o.publish(ctx, j); err != nil {
+		if err = o.publish(ctx, j, b); err != nil {
 			return nil, err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -783,10 +783,16 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A previous completed journal may have left its progress sidecar if
+	// the process stopped between removing pending.json and the sidecar.
+	// There is no outstanding journal at this point.
+	if err = removeDAVProgress(o.DataDir); err != nil {
+		return nil, err
+	}
 	if err = writeAtomic(journalPath, raw); err != nil {
 		return nil, err
 	}
-	if err = o.publish(ctx, j); err != nil {
+	if err = o.publish(ctx, j, raw); err != nil {
 		return nil, err
 	}
 	return rep, nil

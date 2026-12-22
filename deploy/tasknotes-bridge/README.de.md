@@ -81,6 +81,30 @@ Struktur vornehmen.
 - Erst nach erfolgreichen Tests mit aktuellem Backup zum Produktiv-Vault wechseln.
   Für einen anderen Account/Vault einen separaten Bridge-State einrichten.
 
+## Gesperrte Dateien (HTTP 423) ab v0.1.6
+
+Gesperrte Dateien werden innerhalb des bereits geplanten Sync-Journals
+zurückgestellt. Andere unabhängige Pfade desselben Plans werden veröffentlicht.
+Die Wartezeit beginnt bei 30 Sekunden, verdoppelt sich und beträgt maximal
+600 Sekunden. Die Bridge versucht es frühestens beim nächsten regulären
+Durchlauf nach Ablauf der Wartezeit erneut.
+
+Ein neuer vollständiger Abgleich beginnt erst, wenn alle Operationen des
+laufenden Journals erfolgreich abgeschlossen sind. Das schützt Abhängigkeiten,
+Archivpfade, IDs und den letzten bestätigten Sync-Stand. Bei HTTP 423 während
+des Einlesens darf die Bridge keinen unvollständigen Vault als Löschung werten.
+
+Bei einem Update mit bereits vorhandenem pending.json aus v0.1.5 die gesamte
+Bridge-Datenstruktur behalten. Ein vorhandener, bereits genehmigter Plan wird
+im normalen Sync-Modus fortgesetzt; Dry-Run kann kein offenes Journal
+abschließen. Kein Downgrade während einer offenen Veröffentlichung.
+Dateien pending.json und pending-progress.json niemals einzeln löschen.
+In health.json werden jetzt Anzahl gesperrter und ausstehender Operationen
+und der nächste Retry als Unix-Zeit angezeigt. Der Healthcheck meldet
+file-locked als unhealthy, startet den Container aber nicht selbstständig neu.
+Die Bridge hebt niemals Nextcloud-Dateisperren auf und ändert keine
+ETag-Schutzregeln.
+
 ## Fehlerbehebung
 
 | Meldung | Maßnahme |
@@ -90,6 +114,7 @@ Struktur vornehmen.
 | HTTP 401/403 | API-Token bzw. Nextcloud-App-Passwort und Konto überprüfen |
 | data.json HTTP 404 | Exakten Pfad und URL-Escaping überprüfen |
 | ETag changed during inventory | Andere Clients speichern lassen; ETags und Proxy-Transformation prüfen. 0.1.5 versucht eine begrenzte Einzeldatei-Neuprüfung |
+| HTTP 423 Locked / file-locked | Nextcloud-Sperre; die Bridge holt den Schreibvorgang mit Backoff nach. Journal nicht löschen |
 | deletion guard | Anzahl und Ursache prüfen; nur dann die Grenze erhöhen |
 | task id not in the account | Falsches Konto oder altes Frontmatter; nicht blind IDs entfernen. Für bewusstes Neuimportieren siehe unten |
 | unhealthy/conflict | Logs und /data/bridge/health.json lesen; kein automatischer Reset |

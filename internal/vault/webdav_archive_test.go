@@ -19,6 +19,7 @@ type archiveDAVFixture struct {
 	moves           int
 	failAfterMove   bool
 	moveEnabled     bool
+	moveLocked      bool
 }
 
 func (d *archiveDAVFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +44,10 @@ func (d *archiveDAVFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "MOVE" {
+		if d.moveLocked {
+			w.WriteHeader(423)
+			return
+		}
 		dst, err := url.Parse(r.Header.Get("Destination"))
 		if err != nil {
 			w.WriteHeader(400)

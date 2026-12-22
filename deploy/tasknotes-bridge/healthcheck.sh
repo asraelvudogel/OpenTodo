@@ -5,6 +5,14 @@ fail(){ echo "$*" >&2; exit 1; }
 status=/data/bridge/health.json
 [ -s "$status" ] || fail "No completed bridge cycle yet"
 reason=$(jq -er '.reason' "$status") || fail "Invalid health status"
+# Report locks even during first import, before a successful cycle exists.
+# This is intentionally unhealthy (not a container exit or automatic restart).
+if [ "$reason" = file-locked ]; then
+  locked=$(jq -r '.locked_mutations // 0' "$status")
+  pending=$(jq -r '.pending_mutations // 0' "$status")
+  next=$(jq -r '.next_retry_at // 0' "$status")
+  fail "Sync deferred: file-locked (HTTP 423), locked mutations=$locked, pending=$pending, next_retry_at=$next"
+fi
 last=$(jq -er '.last_success' "$status")
 failures=$(jq -er '.consecutive_failures' "$status")
 mode=$(jq -er '.mode' "$status")

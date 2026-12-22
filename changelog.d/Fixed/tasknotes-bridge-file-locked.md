@@ -1,0 +1,1 @@
+TaskNotes Bridge 0.1.6: defer HTTP 423 WebDAV mutations with persistent per-mutation backoff and completed-operation checkpoints. Publish other disjoint paths in the approved journal, retain strong conditional writes and deletion safeguards, report file-locked and queue counters in health, and resume legacy pending journals without a state reset.

@@ -1,0 +1,3 @@
+- [x] Typed 423 detection and durable mutation progress, retry and path safety
+- [x] Local and CI regression tests including partial MOVE and legacy recovery
+- [x] Health status, deployment documentation and version bump
