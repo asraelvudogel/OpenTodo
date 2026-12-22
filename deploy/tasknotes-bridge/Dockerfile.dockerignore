@@ -11,6 +11,7 @@
 !deploy/
 !deploy/tasknotes-bridge/
 !deploy/tasknotes-bridge/entrypoint.sh
+!deploy/tasknotes-bridge/healthcheck.sh
 internal/web/dist
 **/.env
 **/.env.*

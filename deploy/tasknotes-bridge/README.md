@@ -1,14 +1,14 @@
-# OpenTodo TaskNotes Bridge — v0.1.2 (experimental)
+# OpenTodo TaskNotes Bridge — v0.1.3 (experimental)
 
 AGPL-3.0; based on OpenTodo upstream. The server and mobile app remain unchanged.
 This is a pre-release: use a disposable Vault and test account first.
 
-## Setup
+## Local build (developer setup)
 
 1. From the fork: `cd deploy/tasknotes-bridge; cp .env.example .env; chmod 600 .env`.
    Set the public HTTPS address and random setup token. If Zoraxy runs elsewhere,
    set OPENTODO_BIND to the Docker host's LAN IP and firewall the port so only
-   Zoraxy can connect. Forward the URL to OPENTODO_PORT (default 8080; e.g. 8082) with HTTPS and WebSocket support.
+   Zoraxy can connect. Forward the URL to OPENTODO_PORT (default 8082) with HTTPS and WebSocket support.
 2. Run `docker compose up -d opentodo`. Create the first account, then make a **full**
    API token in OpenTodo Settings. Connect the Android app to the same HTTPS URL.
    Set OPENTODO_TOKEN in .env. Do not share the token.
@@ -72,7 +72,7 @@ The table distinguishes native, translated, and preserved-only fields.
 | dateCreated | Native created_at on creation; exported for new notes | Existing dateCreated not rewritten; RFC3339 input |
 | completedDate | Native completed_at, both | Date precision using existing upstream convention |
 | dateModified | Updated on mapped note writes | Not a server timestamp mirror |
-| archive tag | Existing TaskNotes archive handling | Archived notes stop syncing; not equivalent to deleting tasks |
+| archive tag | 0.1.3: native trash/restore when archive mode configured | Otherwise prior behavior (archive tag pauses sync); see lifecycle below |
 | link attachments | Native URL attachment, see below | HTTP(S) and safe Obsidian open links; no binary upload/download |
 | binary attachment, custom fields, unknown YAML | Preserved on original side | No arbitrary Vault file access, no arbitrary custom-field conversion |
 | other native fields (e.g. location, sections, assignee, energy) | Native OpenTodo-only | Not mapped to TaskNotes |
@@ -193,3 +193,150 @@ Run the upstream `make check` before proposing upstream merge.
 Build: `docker build -f deploy/tasknotes-bridge/Dockerfile -t opentodo-tasknotes-bridge:0.1.2 .`.
 Test against a disposable actual Nextcloud and official OpenTodo image before
 production. No production data was used during development.
+
+
+## Archive and restore (0.1.3)
+
+TaskNotes [Task storage](https://tasknotes.dev/obsidian/settings/general/) uses
+`moveArchivedTasks` and the vault-relative `archiveFolder` in its data.json.
+When enabled, the bridge resolves this static path relative to the configured
+settings URL. An existing folder is required. `WEBDAV_ARCHIVE_URL` optionally
+overrides both settings (the complete HTTPS URL, same Nextcloud account and
+vault; spaces encoded as %20). If disabled and no override is present, the
+0.1.2 non-archive behavior remains. For a state already bound to an archive,
+changing/removing that URL is deliberately refused; back up and review before
+any migration. Archive may be a child of Tasks, but cannot be Tasks or an
+ancestor. Templates and dynamic destinations are not supported.
+
+| Action | Result |
+| --- | --- |
+| TaskNotes archives a linked note (tag or file move) | Native OpenTodo trash, keeping ID and unknown YAML |
+| OpenTodo deletes a linked task | DAV MOVE to archive, add configured archive tag |
+| TaskNotes restores a linked note into active folder | Native restore using deleted_at=null |
+| OpenTodo restores from Trash | MOVE to original path and remove archive tag |
+| OpenTodo permanently purges a trashed task | Archive file retained, no automatic recreation |
+| Existing unlinked archive files | Not imported, edited or deleted |
+| Permanently delete a file outside the archive | Existing v0.1.2 delete semantics; a vanished file cannot be recovered by the bridge |
+
+First migration from 0.1.2 keeps the existing device, cursor, mappings and
+journal. A v0.1.2 pending journal is recovered with the old semantics first.
+Back up both persistent volumes and archived notes; do not remove the state.
+Previously purged/unlinked notes cannot be automatically paired by title.
+A linked file moved before upgrade can still be located by its opentodo-id.
+If an archived file is missing, the bridge stops rather than inventing one.
+An archive filename collision or occupied original path stops processing;
+rename the conflicting file deliberately and retry. Never delete pending.json
+to resolve an error. Parent directories must already exist for MOVE; there is
+no automatically created remote directory. Archive names use the existing
+basename. The tag is the configured archiveTag mapping within tags, not an
+extra custom status. Archive-side property edits are held while trashed;
+normal reconciliation resumes on restoration using the pre-archive task row
+for three-way comparisons. Archive-only changes to secondary entities (e.g.
+reminders/time entries) use the existing field-specific reconciliation rules. Obsidian's automatic rewrite of
+links when files move is not performed by WebDAV; vault-wide links may need
+manual review. No permanent purge endpoint is ever called by the bridge.
+
+The source validator is checked using a strong ETag and original bytes; MOVE
+sends If-Match, Destination and Overwrite: F. If a response was lost, replay
+checks both endpoints and matches the exact expected bytes before completing
+the tag change by conditional PUT. This is not a distributed transaction:
+native OpenTodo changes can precede WebDAV publication. Pending mutations are
+journaled and retried; a conflicting destination must be resolved by a human.
+The delete cap applies to archival, as well as ordinary deletions; restoration
+does not consume the cap. Retain the local deletion backup and conflict files.
+
+## Docker / Dockhand (no SSH, no local build)
+
+Use **dockhand-compose.yml**, not the developer docker-compose.yml. Copy its
+raw contents from the fork into Dockhand's Compose editor. Set variables in
+the stack's environment UI using .env.example as reference; do not commit
+secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.3`
+(only available after the GitHub Actions publisher succeeds; private packages
+require registry credentials configured in Dockhand). OpenTodo is pinned to
+the official image `ghcr.io/opentodoapp/opentodo:1.25.2`, internal port 8080,
+external port 8082. Use the Docker host's LAN IP as OPENTODO_BIND if Zoraxy
+runs on a different host, with a firewall; otherwise keep loopback.
+
+1. For a new installation set BRIDGE_REPLICAS=0 and deploy the stack. Set
+   OPENTODO_BASE_URL, OPENTODO_SETUP_TOKEN, bind and port as needed.
+2. Open the public HTTPS address, create the owner and a full API token.
+3. Enter OPENTODO_TOKEN and the Nextcloud app-password and URLs. Enable the
+   TaskNotes archive setting and create the archive directory in Obsidian.
+4. Set BRIDGE_REPLICAS=1, TASKNOTES_DRY_RUN=true, TASKNOTES_MAX_DELETES=0;
+   redeploy. Inspect logs/health. For detailed plan use Dockhand's container
+   console (the executable `ot --json vault webdav --dry-run` with the bridge
+   stopped or via a separate one-shot container using the same volume; never
+   run a second sync concurrently). The background JSON plan is private.
+5. After reviewing a disposable test, set TASKNOTES_DRY_RUN=false and the
+   reviewed deletion cap (e.g. 1), then redeploy. Do not configure auto-heal or
+   automatic image upgrades for this stack.
+6. Existing installations: in Dockhand inspect the actual names of the
+   mounted data volumes first. Set OPENTODO_DATA_VOLUME and BRIDGE_DATA_VOLUME
+   to these exact names. Defaults assume the original tasknotes-bridge compose
+   project, not every Dockhand stack name. Stop the old stack (do **not** remove
+   volumes), make backups, then use the new compose with those same names.
+   For a different account/vault, create a separate bridge volume, never reuse
+   the binding. Keep a single bridge instance.
+7. Update: stop bridge, back up both volumes, change the Bridge image tag in
+   Dockhand only after the release and matrix show a compatible server.
+   Pull/redeploy with DRY_RUN=true first. OpenTodo upgrades may migrate its DB;
+   rollback requires the matching backup, not merely an older image tag.
+   Do not roll back archive-aware bridge state into 0.1.2 without restoring
+   a matching pre-upgrade state and file backup.
+
+## Health / operations
+
+OpenTodo uses its own native `/opentodo healthcheck`. The bridge image
+healthcheck reads /data/bridge/health.json, validates state and pending journal,
+checks authenticated GET /api/v1/health and WebDAV PROPFIND Depth:0. It uses
+last successful cycle and last real successful sync separately, never invokes
+sync or writes to either remote system. The background sync writes the status
+atomically. In dry-run a successful plan means connectivity, not a real sync.
+A full successful sync verifies both configured task/archival inventories and
+API operation exchange. The health probe is lightweight and only checks Tasks
+directly, not the entire archive/settings inventory. See Docker health output
+in Dockhand or read health.json from the mounted volume.
+
+An explicit OPENTODO_EXPECTED_VERSION blocks cycles against a mismatching
+authenticated version. The health check also reports mismatch. This is a
+version pin, not a guarantee of universal feature compatibility. A temporary
+sync failure is tolerated for up to two cycles if the last success is recent
+(default HEALTH_MAX_AGE_SECONDS=900); Docker additionally retries three times.
+Authentication, configuration, conflicts and deletion guard show unhealthy.
+A retained conflict report also keeps health unhealthy; review and copy it to
+an operator backup before acknowledging/removing it from the conflict directory.
+No restart is triggered by Docker health itself; do not add an autoheal service.
+The process continues to retry safely. Health has a five-minute start period.
+
+## Upstream compatibility and GHCR
+
+The fork includes two workflows. Test/publish runs on the bridge branch,
+builds the Go CLI, runs unit and real HTTP regression tests, then tests
+against the pinned official server image in an isolated Docker container.
+Only after those checks can the branch publish multi-architecture images
+(amd64/arm64) and a bridge-vX.Y.Z prerelease. This workflow does not deploy.
+If GitHub Actions or Packages permissions are disabled, enable them for
+the fork and run the test/publish workflow. For an existing release, use a
+new bridge version rather than overwriting the old release. The GHCR
+package may need to be made public in its package settings.
+
+Upstream integration detects GitHub's latest non-prerelease, merges the
+upstream tag into an isolated bridge-integration/<version> branch, runs tests
+and image build, then pushes the branch and creates a review PR; failures
+create deduplicated issues. Never automatically merges or deploys. GitHub
+requires the schedule and workflow_dispatch file to exist on the repository's
+**default branch**. Because tasknotes-webdav is not main, enable the schedule
+by reviewed copy/PR of tasknotes-bridge-upstream.yml to main (do not change
+the default branch solely for this). In Settings → Actions → General enable
+Actions and allow GitHub Actions to create pull requests; enable Issues if
+disabled. Check upstream PR results before updating VERSION, UPSTREAM_VERSION,
+the pins and this matrix. Existing integration branches require manual review.
+
+| Bridge | OpenTodo upstream basis | Local Go/real API suite | Published image compatibility |
+| --- | --- | --- | --- |
+| 0.1.2 | 1.25.2 source | previously tested | developer/local build |
+| 0.1.3 | 1.25.2 source | archive lifecycle + prior regression suite | official 1.25.2 image check in release workflow; confirm green before deployment |
+
+TaskNotes is not pinned to a single plugin release: static configuration and
+the documented tags schema are supported. Live Nextcloud/Cloudflare and the
+Dockhand UI are not exercised by local tests. No production data was used.

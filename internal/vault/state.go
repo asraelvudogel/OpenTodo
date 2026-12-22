@@ -160,6 +160,9 @@ func (st *State) takeOver() {
 // note holds which task, what was last written to each note, and the notes
 // archived in TaskNotes, which sync in neither direction.
 type TaskNotesState struct {
+	ArchiveBases      map[string]Row    `json:"archiveBases,omitempty"`
+	ArchiveRoot       string            `json:"archiveRoot,omitempty"`
+	ArchiveOrigins    map[string]string `json:"archiveOrigins,omitempty"`
 	ProjectAliases    map[string]string `json:"projectAliases,omitempty"`
 	ReminderIDs       map[string]string `json:"reminderIds,omitempty"`
 	PropertiesVersion int               `json:"propertiesVersion,omitempty"`

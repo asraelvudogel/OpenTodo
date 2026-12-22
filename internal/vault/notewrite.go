@@ -38,6 +38,15 @@ func (e *engine) planNotes(dry bool) error {
 	var removes []*noteFile
 	for _, id := range sortedKeys(tn.Notes) {
 		p := tn.Notes[id]
+		if e.o.TaskNotesArchive {
+			handled, err := e.planArchiveNote(id, p, dry)
+			if err != nil {
+				return err
+			}
+			if handled {
+				continue
+			}
+		}
 		if tn.Archived[id] {
 			continue
 		}

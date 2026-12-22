@@ -45,9 +45,14 @@ func newServer(t *testing.T) *server {
 	h := httpapi.New(set, nil)
 	hs := httptest.NewServer(h)
 	t.Cleanup(hs.Close)
-	s := &server{t: t, url: hs.URL}
-	b, _ := json.Marshal(map[string]string{"email": "owner@example.com", "name": "Owner", "password": "correct horse battery"})
-	resp, err := http.Post(hs.URL+"/api/v1/auth/register", "application/json", bytes.NewReader(b))
+	return registerTestServer(t, hs.URL, "")
+}
+
+func registerTestServer(t *testing.T, rawURL, setup string) *server {
+	t.Helper()
+	s := &server{t: t, url: rawURL}
+	b, _ := json.Marshal(map[string]string{"email": "owner@example.com", "name": "Owner", "password": "correct horse battery", "setupToken": setup})
+	resp, err := http.Post(rawURL+"/api/v1/auth/register", "application/json", bytes.NewReader(b))
 	if err != nil || resp.StatusCode != 201 {
 		t.Fatalf("register: %v %v", err, resp)
 	}
@@ -57,7 +62,7 @@ func newServer(t *testing.T) *server {
 			cookie = c.Value
 		}
 	}
-	req, _ := http.NewRequest("POST", hs.URL+"/api/v1/tokens", strings.NewReader(`{"name":"vault","scope":"full"}`))
+	req, _ := http.NewRequest("POST", rawURL+"/api/v1/tokens", strings.NewReader(`{"name":"vault","scope":"full"}`))
 	req.AddCookie(&http.Cookie{Name: "opentodo_session", Value: cookie})
 	req.Header.Set("Content-Type", "application/json")
 	r, err := http.DefaultClient.Do(req)

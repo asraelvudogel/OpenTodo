@@ -1,0 +1,1 @@
+TaskNotes Bridge 0.1.3 adds bidirectional archive/trash and restore, conditional no-overwrite WebDAV MOVE with recovery, retained archive files on purge, read-only Docker health reporting, Dockhand image deployment and isolated upstream compatibility/release workflows.

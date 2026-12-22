@@ -35,6 +35,7 @@ type Options struct {
 	TaskNotesOnly      bool
 	ObsidianVaultName  string
 	TaskNotesVaultPath string
+	TaskNotesArchive   bool
 	// MaxDeletes caps destructive actions per run in TaskNotes-only mode.
 	MaxDeletes int
 	Dir        string

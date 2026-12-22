@@ -22,6 +22,8 @@ import (
 // vault root. No remote directory is created, and redirects are not followed.
 type DAV struct {
 	Root, SettingsURL, Username, Password string
+	ArchiveURL                            string
+	exclude                               string
 	Client                                *http.Client
 	// Only for loopback test servers. Real connections require HTTPS.
 	allowHTTP bool
@@ -310,6 +312,9 @@ func (d DAV) snapshot(ctx context.Context) (davSnapshot, error) {
 				continue
 			}
 			rel := path.Join(folder, name)
+			if rel == d.exclude {
+				continue
+			}
 			if collection {
 				if err = walk(rel, depth+1); err != nil {
 					return err
@@ -377,14 +382,16 @@ func (d DAV) settings(ctx context.Context) (davFile, error) {
 
 type davMutation struct {
 	Path   string
+	MoveTo string `json:",omitempty"`
 	Before *davFile
 	After  *[]byte
 }
 type davJournal struct {
-	Binding   string
-	State     []byte
-	Mutations []davMutation
-	Conflicts []byte
+	Binding    string
+	ArchiveURL string `json:",omitempty"`
+	State      []byte
+	Mutations  []davMutation
+	Conflicts  []byte
 }
 type DAVOptions struct {
 	DAV                              DAV
@@ -396,7 +403,7 @@ func (d DAVOptions) binding() string {
 	return d.DAV.Root + "\n" + d.DAV.SettingsURL + "\n" + d.DAV.Username + "\n" + d.Server + "\n" + d.UserID
 }
 func applyDAVMutation(ctx context.Context, d DAV, m davMutation) error {
-	raw, err := d.resource(m.Path)
+	raw, err := d.bridgeResource(m.Path)
 	if err != nil {
 		return err
 	}
@@ -459,7 +466,29 @@ func (o DAVOptions) publish(ctx context.Context, j davJournal) error {
 	if j.Binding != o.binding() {
 		return fmt.Errorf("pending journal belongs to another account or folder")
 	}
+	if j.ArchiveURL != "" {
+		cfg, err := o.DAV.settings(ctx)
+		if err != nil {
+			return err
+		}
+		resolved, err := o.DAV.resolveArchive(cfg.Data)
+		if err != nil {
+			return err
+		}
+		if resolved != j.ArchiveURL {
+			return fmt.Errorf("archive configuration changed with pending journal")
+		}
+		o.DAV.ArchiveURL = j.ArchiveURL
+	} else {
+		o.DAV.ArchiveURL = ""
+	} // legacy journal always addressed the active folder
 	for _, m := range j.Mutations {
+		if m.MoveTo != "" {
+			if err := applyDAVMove(ctx, o.DAV, m); err != nil {
+				return err
+			}
+			continue
+		}
 		if m.After == nil && m.Before != nil {
 			if err := writeAtomic(filepath.Join(o.DataDir, "deleted", hashOf(m.Before.Data)+".md"), m.Before.Data); err != nil {
 				return err
@@ -530,10 +559,6 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	before, err := o.DAV.snapshot(ctx)
-	if err != nil {
-		return nil, err
-	}
 	settings, err := o.DAV.settings(ctx)
 	if err != nil {
 		return nil, err
@@ -553,6 +578,19 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 	}
 	if st.TaskNotes == nil || st.TaskNotes.Folder != "Tasks" {
 		return nil, fmt.Errorf("not a dedicated TaskNotes WebDAV state")
+	}
+	archive, err := o.DAV.resolveArchive(settings.Data)
+	if err != nil {
+		return nil, err
+	}
+	if st.TaskNotes.ArchiveRoot != "" && st.TaskNotes.ArchiveRoot != archive {
+		return nil, fmt.Errorf("archive configuration changed: review existing state before changing archive folder")
+	}
+	o.DAV.ArchiveURL = archive
+	st.TaskNotes.ArchiveRoot = archive
+	before, err := o.DAV.bridgeSnapshot(ctx, st.TaskNotes)
+	if err != nil {
+		return nil, err
 	}
 	stage, err := os.MkdirTemp("", "ot-tasknotes-")
 	if err != nil {
@@ -587,6 +625,7 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 	opts := o.Sync
 	opts.Dir, opts.State, opts.TaskNotesOnly = stage, st, true
 	opts.UserID = o.UserID
+	opts.TaskNotesArchive = archive != ""
 	// Both configured URLs identify the same vault root when the settings
 	// URL uses the normal .obsidian path. Never inventory the rest of the vault.
 	if o.DAV.SettingsURL != "" {
@@ -600,7 +639,7 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 		}
 	}
 	opts.Settled = func() bool {
-		current, e := o.DAV.snapshot(ctx)
+		current, e := o.DAV.bridgeSnapshot(ctx, st.TaskNotes)
 		if e != nil || len(current) != len(before) {
 			return false
 		}
@@ -629,7 +668,7 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	j := davJournal{Binding: o.binding(), State: state}
+	j := davJournal{Binding: o.binding(), State: state, ArchiveURL: archive}
 	deletes := 0
 	for _, p := range sortedKeys(before) {
 		f := before[p]
@@ -646,9 +685,7 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 			j.Mutations = append(j.Mutations, davMutation{Path: p, Before: &f, After: &after})
 		}
 	}
-	if deletes > opts.MaxDeletes {
-		return nil, fmt.Errorf("WebDAV deletion cap exceeded")
-	}
+
 	err = filepath.WalkDir(tasks, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -673,6 +710,21 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if archive != "" {
+		j.Mutations, err = pairArchiveMoves(j.Mutations)
+		if err != nil {
+			return nil, err
+		}
+	}
+	deletes = 0
+	for _, m := range j.Mutations {
+		if m.After == nil || m.MoveTo != "" && archivePath(m.MoveTo) {
+			deletes++
+		}
+	}
+	if deletes > opts.MaxDeletes {
+		return nil, fmt.Errorf("WebDAV deletion cap exceeded")
 	}
 	j.Conflicts, _ = os.ReadFile(filepath.Join(stage, tnConflictFile))
 	raw, err := json.Marshal(j)

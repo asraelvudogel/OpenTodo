@@ -160,6 +160,13 @@ func (e *engine) matchNotes() {
 	for _, p := range sortedKeys(ns.notes) {
 		n := ns.notes[p]
 		id := n.f.str(keyID)
+		if e.o.TaskNotesArchive && archivePath(p) && e.st.TaskNotes.Notes[id] == "" {
+			n.skip = true
+			if id != "" {
+				ns.ids[id] = true
+			}
+			continue
+		}
 		switch {
 		case id == "":
 			continue
@@ -169,7 +176,7 @@ func (e *engine) matchNotes() {
 			}
 			n.skip = true
 			continue
-		case e.app.Get("task", id) == nil && e.base.Get("task", id) == nil:
+		case e.app.Get("task", id) == nil && e.base.Get("task", id) == nil && !(e.o.TaskNotesArchive && archivePath(p) && e.st.TaskNotes.Notes[id] != ""):
 			if ns.changed[p] {
 				e.rep.warn("%s: the task id %s is not in the account; the note is left as it is", e.notePath(p), id)
 			}
@@ -198,10 +205,17 @@ func (e *engine) mergeNotes(m *mergeRun) error {
 		return nil
 	}
 	tn := e.st.TaskNotes
+	if e.o.TaskNotesArchive {
+		for _, n := range ns.notes {
+			if n.skip && n.f.str(keyID) != "" && tn.Notes[n.f.str(keyID)] != "" {
+				return fmt.Errorf("archive conflict: duplicate linked task identity")
+			}
+		}
+	}
 	if e.o.TaskNotesOnly {
 		for _, p := range sortedKeys(ns.notes) {
 			n := ns.notes[p]
-			if n.skip || ns.set.archived(n.f) || ns.taskOf[p] != "" {
+			if n.skip || ns.set.archived(n.f) || ns.taskOf[p] != "" || e.o.TaskNotesArchive && archivePath(p) {
 				continue
 			}
 			id := e.newID("task", "tasknotes:"+p)
@@ -216,6 +230,15 @@ func (e *engine) mergeNotes(m *mergeRun) error {
 			continue
 		}
 		id := ns.taskOf[p]
+		if e.o.TaskNotesArchive {
+			handled, err := e.mergeArchiveNote(p, n, id)
+			if err != nil {
+				return err
+			}
+			if handled {
+				continue
+			}
+		}
 		if ns.set.archived(n.f) {
 			if id != "" {
 				if !tn.Archived[id] {
@@ -279,7 +302,7 @@ func (e *engine) deletedNotes(m *mergeRun) {
 	}
 	for _, id := range sortedKeys(tn.Notes) {
 		p := tn.Notes[id]
-		if found[id] {
+		if found[id] || e.o.TaskNotesArchive && tn.ArchiveOrigins[id] != "" {
 			continue
 		}
 		title := m.av.text("task", id, "title")
