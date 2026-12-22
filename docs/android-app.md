@@ -119,6 +119,16 @@ On Android 14 and later a new app may not set exact alarms. The app then says on
 
 A reminder's notification offers **Done**, **Snooze 10 min** and **Dismiss**. **Done** completes the task without opening the app, the same as ticking it off (a repeating task moves to its next date), and works offline: the change goes out with the next sync.
 
+### When the app is closed
+
+Swiping OpenTodo away from the recent apps does not stop its reminders on most phones: Android keeps the alarms the app set. Some phones stop every alarm and push of an app you swipe away, until you open it again: Xiaomi, Redmi and POCO (MIUI, HyperOS), Huawei and Honor, and some OnePlus, Oppo, Realme and Vivo models. On those, allow OpenTodo to run in the background:
+
+- **Xiaomi, Redmi, POCO**: in OpenTodo's app info, turn **Autostart** on and set **Battery saver** to **No restrictions**. In the recent apps you can also lock OpenTodo (pull its card down) so a swipe leaves it.
+- **Huawei, Honor**: **Settings → Battery → App launch**, OpenTodo, **Manage manually** with every switch on.
+- **OnePlus, Oppo, Realme, Vivo**: in OpenTodo's app info, **Battery**, **Allow background activity** (or **Don't optimise**), and **Allow auto launch** where the phone has it.
+
+The same goes for your UnifiedPush app (ntfy and the others): a phone that stops it after a swipe holds back the reminders it would deliver. [dontkillmyapp.com](https://dontkillmyapp.com) has the steps for other phones.
+
 ### Urgent reminders
 
 A reminder marked **Urgent** (in its menu in the task panel, on any device) rings as an alarm: at its time the screen turns on over the lock screen with the task's name (or **Reminder** for an encrypted account, with task names off, or on a lock screen set to hide sensitive content), and the phone's alarm sound plays at the alarm volume, also with the ringer silent, until you tap **Done**, **Snooze 10 min** or **Dismiss**. Swiping the notification away or opening the notifications only silences it. While you use the phone it rings as a notification at the top of the screen with the same buttons.
@@ -223,7 +233,7 @@ Seven home-screen widgets: **Today**, **Upcoming**, **Inbox**, **Project**, **Ca
 
 **Inbox** lists the tasks in your [Inbox](process-the-inbox.md) in the current workspace, in the order you chose for it, with the same circles; tap the header to open the Inbox.
 
-**Project** lists one [project's](projects.md) open tasks in the project's order, each with its date, and the same circles. When you add it, pick the project it shows; to switch, tap the project's name at the top of the widget and pick another, without opening the app. Each Project widget keeps its own project, so you can have one per project. It shows the first 20 tasks; **+ N more** opens the project in the app.
+**Project** lists one [project's](projects.md) open tasks in the project's order, each with its date, and the same circles. When you add it, pick the project it shows; to switch, tap the project's name at the top of the widget and pick another, without opening the app. Each Project widget keeps its own project, so you can have one per project. The picker also lists your [saved views](saved-views.md) under **Views**. It shows the first 20 tasks; **+ N more** opens the project in the app.
 
 In all four, a task looks as it does in the app: its circle in the colour of its [priority](priorities.md), and under the title its time, its [deadline](deadlines-and-start-dates.md) (in red once it is due or past) and how many of its subtasks are done.
 

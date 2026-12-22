@@ -178,6 +178,7 @@ Why each milestone exists, and the order inside it, is in [ROADMAP.md](../ROADMA
 | `simplified-chinese` | Simplified Chinese (简体中文) | Shipped in 0.23 |
 | `japanese` | Japanese (日本語) as a community language, reviewed by a native speaker | In progress (8 of 9) |
 | `arabic-rtl` | Arabic (العربية) as a community language, and the app laid out right to left | In progress (16 of 17) |
+| `catalan` | Catalan (Català) as a community language, with quick add in Catalan | Shipped in 1.22 |
 | `priority-names` | Rename the four priorities | Shipped in 1.4 |
 
 ## 1.0 "Trust"
@@ -288,6 +289,7 @@ Why each milestone exists, and the order inside it, is in [ROADMAP.md](../ROADMA
 | `project-icons-in-ui` | Project icons appear at existing project marks across the app and beside tinted project group names | Shipped in 1.5 |
 | `task-group-separators` | Wide One line and Detailed lists show a faint separator between top-level task groups | Shipped in 1.6 |
 | `p3-completion-outline` | Open P3 tasks use an empty blue completion circle | Shipped in 1.7 |
+| `priority-row-details` | Choose whether One line and Detailed rows show priority details while keeping the priority circle and accessible announcement | Shipped in 1.25 |
 | `settings-calm` | Settings has fewer, calmer pages: Layout, Language and region on one page, Calendars with tabs, Server Defaults, one theme list at a time, one `Invite someone` action, and heavy settings behind a toggle or a `Configure…` dialog | In progress (5 of 22) |
 | `close-the-day-wizard` | Close the day takes the weekly review's stepper and step card, an Undo on every step and after the close, ticks on What got done that reopen, and a compact row menu | Shipped in 1.13 |
 | `date-dialog-calendar` | "Date for N tasks" shows the month calendar under its field at once, on the tasks' shared upcoming date | Shipped in 1.13 |

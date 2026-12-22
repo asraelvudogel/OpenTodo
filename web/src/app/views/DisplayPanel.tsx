@@ -70,11 +70,6 @@ export const orderPatch = (sortBy: SortBy): { sortBy: SortBy; sortDir?: SortDir 
   sortBy === 'urgency' ? { sortBy, sortDir: 'asc' } : sortBy === 'priority' ? { sortBy, sortDir: 'desc' } : { sortBy }
 export const LAYOUT_LABEL = translatedMap<ViewLayout>({ list: msg('List'), board: msg('Board') })
 export const ROW_LAYOUT_LABEL = translatedMap<RowLayout>({ line: msg('One line'), detailed: msg('Detailed') })
-export const PROPERTY_LABEL = translatedMap<RowProperty>({
-  date: msg('Date'), project: msg('Project'), labels: msg('Labels'), estimate: msg('Estimate'), assignee: msg('Assignee'),
-  deadline: msg('Deadline'), start: msg('Start'), origin: msg('Origin'), energy: msg('Energy'), notes: msg('Notes'), workspace: msg('Workspace'),
-})
-
 export interface DisplayPanelProps<V extends PanelValue = ViewDisplay> {
   value: V
   onChange: (patch: Partial<V>) => void
@@ -90,6 +85,10 @@ export interface DisplayPanelProps<V extends PanelValue = ViewDisplay> {
   colorBy?: { mode: ColorByMode; onChange: (mode: ColorByMode) => void }
   /** Today's tiles on a phone (phone-today-tiles-option D1): a device choice, not part of the list's options. */
   tiles?: { shown: boolean; onChange: (on: boolean) => void }
+  /** Today's Also show (today-also-shows): a saved view whose tasks Today lists too, synced for the account; '' is none. */
+  /** Today's Wait for start times (#3195, start-time-due-today): synced for the account, off by default. */
+  startHold?: { on: boolean; onChange: (on: boolean) => void }
+  alsoShow?: { value: string; views: readonly { id: string; name: string }[]; onChange: (id: string) => void }
   /** Puts every option back (builtin-view-options D7); given only while an option differs from the default. */
   onReset?: () => void
 }
