@@ -37,6 +37,8 @@ type Options struct {
 	TaskNotesVaultPath     string
 	TaskNotesArchive       bool
 	TaskNotesImportOrphans bool
+	// TaskNotesHolds is populated by the complete DAV inventory only.
+	TaskNotesHolds map[string]string
 	// MaxDeletes caps destructive actions per run in TaskNotes-only mode.
 	MaxDeletes int
 	Dir        string
@@ -81,14 +83,15 @@ type Event struct {
 
 // Report is what a sync did (spec "Vault commands, output and scope").
 type Report struct {
-	Written   int      `json:"written"`
-	Created   int      `json:"created"`
-	Updated   int      `json:"updated"`
-	Trashed   int      `json:"trashed"`
-	Conflicts int      `json:"conflicts"`
-	Warnings  []string `json:"warnings"`
-	Cursor    int64    `json:"cursor"`
-	Events    []Event  `json:"events"`
+	Written     int      `json:"written"`
+	Created     int      `json:"created"`
+	Updated     int      `json:"updated"`
+	Trashed     int      `json:"trashed"`
+	Conflicts   int      `json:"conflicts"`
+	Warnings    []string `json:"warnings"`
+	Quarantined int      `json:"quarantined,omitempty"`
+	Cursor      int64    `json:"cursor"`
+	Events      []Event  `json:"events"`
 	// Projects and Tasks count what the vault holds after the sync.
 	Projects int `json:"projects"`
 	Tasks    int `json:"tasks"`
@@ -236,6 +239,9 @@ func Sync(ctx context.Context, o Options) (*Report, error) {
 	}
 	if err := e.pull(ctx); err != nil {
 		return nil, err
+	}
+	if len(o.TaskNotesHolds) > 0 && len(e.reseed) > 0 {
+		return nil, fmt.Errorf("tracked TaskNote identity conflict: server reset during quarantine; review before reseeding")
 	}
 	if err := e.checkNoteLimits(); err != nil {
 		return nil, err
@@ -702,6 +708,15 @@ func (e *engine) holdRaced() {
 	}
 	for id := range e.racedTasks {
 		hold("task", id)
+	}
+	for id := range e.o.TaskNotesHolds {
+		for _, entity := range []string{"reminder", "attachment"} {
+			for rid, row := range e.base[entity] {
+				if row.Str("task_id") == id {
+					hold(entity, rid)
+				}
+			}
+		}
 	}
 }
 

@@ -6,6 +6,7 @@ case "$interval" in ''|*[!0-9]*) echo "Invalid sync interval" >&2; exit 2;; esac
 [ "$interval" -ge 5 ] || exit 2
 mkdir -p /data/bridge
 . /compatibility.sh
+. /gotify.sh
 exec 9>>/data/sync.lock
 if [ "$#" -gt 0 ]; then
   flock -n 9 || exit 1
@@ -23,9 +24,14 @@ trap 'rm -f "$out" "$err"' EXIT
 last=0
 last_real=0
 failures=0
+previous_reason=
+previous_digest=
 if [ -r "$status" ]; then
   last=$(jq -r '.last_success // 0' "$status" || echo 0)
   last_real=$(jq -r '.last_real_sync // 0' "$status" || echo 0)
+  failures=$(jq -er '.consecutive_failures | select(type=="number" and .>=0 and floor==.)' "$status" 2>/dev/null || echo 0)
+  previous_reason=$(jq -r '.reason // empty' "$status" 2>/dev/null || true)
+  previous_digest=$(jq -r '.diagnostic_digest // empty' "$status" 2>/dev/null || true)
 fi
 mode=sync
 case "$(printf %s "${TASKNOTES_DRY_RUN:-false}" | tr "[:upper:]" "[:lower:]" | tr -d "[:space:]")" in true|TRUE|1|yes|YES|on|ON) mode=dry-run;; esac
@@ -34,6 +40,8 @@ while :; do
   reason=ok
   conflicts=0
   warnings=0
+  quarantined=0
+  digest=
   # Hold the same lock from preflight through the sync; no pending
   # publication can start before the gate approves the current identity.
   : > "$out"; : > "$err"
@@ -52,14 +60,23 @@ while :; do
     sync_rc=0
     ot --json vault webdav >"$out" 2>"$err" || sync_rc=$?
   fi
-  if [ "$sync_rc" = 0 ] && jq -e 'type == "object" and ([.tasks,.created,.updated,.trashed,.written,.conflicts,.cursor] | all(type=="number" and .>=0 and floor==.)) and has("warnings") and ((.warnings|type)=="array" or .warnings==null)' "$out" >/dev/null; then
+  if [ "$sync_rc" = 0 ] && jq -e 'type == "object" and ([.tasks,.created,.updated,.trashed,.written,.conflicts,.cursor] | all(type=="number" and .>=0 and floor==.)) and ((.quarantined // 0)|type=="number" and .>=0 and floor==.) and has("warnings") and (.warnings==null or ((.warnings|type)=="array" and all(.warnings[]; type=="string")))' "$out" >/dev/null; then
     last=$(date +%s)
     [ "$mode" != sync ] || last_real=$last
     failures=0
     conflicts=$(jq -r '.conflicts' "$out")
     warnings=$(jq -r '.warnings | length' "$out")
+    quarantined=$(jq -r '.quarantined // 0' "$out")
+    if [ "$quarantined" -gt 0 ]; then
+      reason=degraded
+      digest=$(jq -c '[(.warnings // [])[] | select(startswith("TaskNote quarantined:"))] | sort' "$out" | sha256sum)
+      digest=${digest%% *}
+      if [ "$digest" != "$previous_digest" ]; then
+        jq -r '(.warnings // [])[] | select(startswith("TaskNote quarantined:"))' "$out" >&2
+      fi
+    fi
     [ "$conflicts" -eq 0 ] || reason=conflict
-    jq -r '"TaskNotes: \(.tasks) tasks; \(.created) created, \(.updated) updated, \(.trashed) trashed, \(.written) writes, \(.conflicts) conflicts, \(.warnings|length) warnings; cursor \(.cursor)"' "$out"
+    jq -r '"TaskNotes: \(.tasks) tasks; \(.created) created, \(.updated) updated, \(.trashed) trashed, \(.written) writes, \(.conflicts) conflicts, \(.warnings|length) warnings; \(.quarantined // 0) quarantined; cursor \(.cursor)"' "$out"
   else
     failures=$((failures+1))
     reason=temporary-failure
@@ -67,6 +84,7 @@ while :; do
     elif [ "$sync_rc" = 0 ]; then reason=compatibility; compat_detail="Invalid CLI sync report"
     elif grep -qi 'deletion guard\|deletion cap' "$err" "$out"; then reason=deletion-guard
     elif grep -Eqi 'HTTP (401|403)|unauthorized|forbidden|invalid token|credentials|authentication' "$err" "$out"; then reason=authentication
+    elif grep -qi 'tracked TaskNote.*identity' "$err" "$out"; then reason=identity-conflict
     elif grep -Eqi 'file-locked|HTTP 423' "$err" "$out"; then reason=file-locked
     elif grep -Eqi 'conflict|changed during|pending journal|HTTP 412' "$err" "$out"; then reason=conflict
     elif grep -Eqi 'refused|unknown.field|newer ot|incompatible' "$err" "$out"; then reason=compatibility; compat_detail="CLI reported an incompatible sync contract"
@@ -80,12 +98,23 @@ while :; do
       fi
     fi
     # Error details for the operator; never log JSON reports or credentials.
-    cat "$err" >&2
-    if [ "$reason" = file-locked ]; then
-      echo "Bridge sync deferred (file-locked); state retained. Pending mutations retry when due." >&2
-    else
-      echo "Bridge sync failed ($reason); state retained. Retrying after interval." >&2
+    # Log the first occurrence and periodic summaries; omit repeats of the
+    # same error otherwise. State and retry behaviour are unchanged.
+    digest=$(sha256sum "$err"); digest=${digest%% *}
+    if [ "$reason" != "$previous_reason" ] || [ "$digest" != "$previous_digest" ] || [ "$((failures % 12))" -eq 0 ]; then
+      cat "$err" >&2
+      if [ "$reason" = file-locked ]; then
+        echo "Bridge sync deferred (file-locked); state retained. Pending mutations retry when due." >&2
+      else
+        echo "Bridge sync failed ($reason); state retained. Retrying after interval." >&2
+      fi
     fi
+  fi
+  if { [ "$reason" = ok ] || [ "$reason" = degraded ]; } && [ -d /data/bridge/conflicts ] && [ -n "$(find /data/bridge/conflicts -type f -name '*.md' -print -quit)" ]; then
+    reason=conflict
+  fi
+  if [ "$reason" = ok ] && [ -n "$previous_reason" ] && [ "$previous_reason" != ok ]; then
+    echo "Bridge sync recovered from $previous_reason" >&2
   fi
   # The progress sidecar contains only indexes, completion and retry times.
   # Never read or log pending.json (it holds task contents).
@@ -98,9 +127,14 @@ while :; do
     pending=$(jq -er '[.entries[] | select(.done != true)] | length' "$progress" 2>/dev/null || echo 0)
     next_retry=$(jq -er '[.entries[] | select(.done != true and (.retry_at // 0) > 0) | .retry_at] | min // 0' "$progress" 2>/dev/null || echo 0)
   fi
-  jq -n --arg compatibility "$compat_state" --arg compatibility_detail "$compat_detail" --arg compatibility_key "$compat_key" --arg server_version "$compat_version" --arg cli_sha256 "$compat_sha" --arg compatibility_mode "$compat_mode" --argjson locked "$locked" --argjson pending "$pending" --argjson retry "$next_retry" --arg reason "$reason" --arg mode "$mode" --argjson start "$started" --argjson success "$last" --argjson real "$last_real" --argjson failures "$failures" --argjson conflicts "$conflicts" --argjson warnings "$warnings" \
-    '{reason:$reason,mode:$mode,last_attempt:$start,last_success:$success,last_real_sync:$real,consecutive_failures:$failures,conflicts:$conflicts,warnings:$warnings,locked_mutations:$locked,pending_mutations:$pending,next_retry_at:$retry,compatibility:$compatibility,compatibility_detail:$compatibility_detail,compatibility_key:$compatibility_key,server_version:$server_version,cli_sha256:$cli_sha256,compatibility_mode:$compatibility_mode}' > "$status.tmp"
+  jq -n --arg digest "$digest" --argjson quarantined "$quarantined" --arg compatibility "$compat_state" --arg compatibility_detail "$compat_detail" --arg compatibility_key "$compat_key" --arg server_version "$compat_version" --arg cli_sha256 "$compat_sha" --arg compatibility_mode "$compat_mode" --argjson locked "$locked" --argjson pending "$pending" --argjson retry "$next_retry" --arg reason "$reason" --arg mode "$mode" --argjson start "$started" --argjson success "$last" --argjson real "$last_real" --argjson failures "$failures" --argjson conflicts "$conflicts" --argjson warnings "$warnings" \
+    '{reason:$reason,diagnostic_digest:$digest,quarantined:$quarantined,mode:$mode,last_attempt:$start,last_success:$success,last_real_sync:$real,consecutive_failures:$failures,conflicts:$conflicts,warnings:$warnings,locked_mutations:$locked,pending_mutations:$pending,next_retry_at:$retry,compatibility:$compatibility,compatibility_detail:$compatibility_detail,compatibility_key:$compatibility_key,server_version:$server_version,cli_sha256:$cli_sha256,compatibility_mode:$compatibility_mode}' > "$status.tmp"
   mv -f "$status.tmp" "$status"
+  previous_reason=$reason
+  previous_digest=$digest
   flock -u 9
+  # Notification bookkeeping is deliberately outside the sync lock. It must
+  # never fail an otherwise completed cycle or alter compatibility approval.
+  gotify_update || echo "Bridge Gotify: configuration or notification state unavailable (sync unaffected)" >&2
   sleep "$interval" & wait $!
 done

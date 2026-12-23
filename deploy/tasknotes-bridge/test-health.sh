@@ -7,11 +7,19 @@ mkdir -p "$tmp/data/bridge/.opentodo" "$tmp/bin" "$tmp/image"
 # Test the deployed code, with only absolute container paths redirected.
 sed -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/usr/local/share/tasknotes-bridge@$tmp/image@g" "$here/compatibility.sh" > "$tmp/compat"
 sed -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/compatibility.sh@$tmp/compat@g" "$here/healthcheck.sh" > "$tmp/health"
-sed -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/data/sync.lock@$tmp/data/sync.lock@g" -e "s@/compatibility.sh@$tmp/compat@g" \
+sed -e "s@/data/bridge@$tmp/data/bridge@g" "$here/gotify.sh" > "$tmp/gotify"
+sed -e "s@/gotify.sh@$tmp/gotify@g" -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/data/sync.lock@$tmp/data/sync.lock@g" -e "s@/compatibility.sh@$tmp/compat@g" \
   -e 's/while :; do/for cycle in 1; do/' -e '/sleep "\$interval" \& wait \$!/d' "$here/entrypoint.sh" > "$tmp/entry"
 cat > "$tmp/bin/curl" <<'MOCK'
 #!/bin/sh
 case "$*" in
+  */message*) 
+    [ "$(cat)" = "X-Gotify-Key: fixture-app-token" ] || exit 1
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = --data-binary ]; then shift; printf '%s\n' "$1" >> "$PUSHES"; fi
+      shift
+    done
+    printf '%s' "${TEST_GOTIFY_CODE:-200}";;
   *PROPFIND*) printf '%s' "${TEST_DAV_CODE:-207}";;
   *) [ "${TEST_HEALTH_DOWN:-0}" = 0 ] || exit 22
      printf '{"status":"ok","version":"%s"}' "${TEST_SERVER_VERSION:-1.25.2}";;
@@ -26,6 +34,8 @@ case "$*" in
     echo '{"compatibility":1,"written":0,"created":0,"updated":0,"trashed":0,"conflicts":0}';;
   *) echo sync >> "$CALLS"
     case "${TEST_SYNC:-ok}" in
+      degraded) echo '{"tasks":2,"written":1,"created":0,"updated":0,"trashed":0,"conflicts":0,"quarantined":1,"warnings":["TaskNote quarantined: \"private filename.md\" (missing YAML)"],"cursor":2}';;
+      transient) echo 'ot: connection reset by peer' >&2; exit 1;;
       locked) echo 'ot: WebDAV file-locked: 1 mutation(s) pending; journal retained' >&2; exit 1;;
       broken) echo '{"conflicts":0}';;
       incompatible) echo '{"error":{"message":"incompatible OpenTodo sync contract"}}'; exit 1;;
@@ -35,6 +45,8 @@ esac
 MOCK
 chmod +x "$tmp/bin/"*
 export PATH="$tmp/bin:$PATH" OPENTODO_URL=http://fixture OPENTODO_TOKEN=test WEBDAV_TASKS_URL=https://fixture/tasks WEBDAV_USERNAME=test WEBDAV_PASSWORD=test OPENTODO_EXPECTED_VERSION= OT_COMPATIBILITY_MODE=auto
+export PUSHES="$tmp/pushes"
+touch "$PUSHES"
 export CALLS="$tmp/calls" SCHEMA="$here/../../internal/cli/testdata/schema.golden.json"
 touch "$CALLS"
 sha256sum "$tmp/bin/ot" | cut -d ' ' -f1 > "$tmp/image/ot.sha256"
@@ -148,3 +160,34 @@ bad
 unset TEST_HEALTH_DOWN
 check
 echo "Compatibility and health regressions passed"
+
+# Optional Gotify, real entrypoint with stub endpoint. Count only successful
+# alert attempts; health remains independent of the notification transport.
+export GOTIFY_URL=https://gotify.fixture GOTIFY_TOKEN=fixture-app-token GOTIFY_REMINDER_SECONDS=0
+push_count(){ wc -l < "$PUSHES" | tr -d ' '; }
+[ "$(push_count)" = 0 ]
+export TEST_SYNC=degraded
+entry; assert_reason degraded; bad
+[ "$(push_count)" = 1 ]
+jq -e '.quarantined==1 and .last_success>0' "$status" >/dev/null
+jq -e '.priority==6 and (.message|contains("1 tracked"))' "$PUSHES" >/dev/null
+! grep -q 'private filename\|fixture-app-token' "$PUSHES"
+entry; [ "$(push_count)" = 1 ] # restart / persistent dedup
+unset TEST_SYNC
+entry; check; [ "$(push_count)" = 2 ]
+tail -1 "$PUSHES" | jq -e '.priority==3' >/dev/null
+export TEST_SYNC=transient
+entry; entry; [ "$(push_count)" = 2 ]
+entry; [ "$(push_count)" = 3 ]
+unset TEST_SYNC
+entry; [ "$(push_count)" = 4 ]
+export TEST_SYNC=degraded TEST_GOTIFY_CODE=503
+entry; assert_reason degraded; [ "$(push_count)" = 5 ]
+entry; [ "$(push_count)" = 5 ] # retry backoff
+jq -e '.active=="" and .retry>0' "$tmp/data/bridge/gotify.json" >/dev/null
+jq '.retry=0' "$tmp/data/bridge/gotify.json" > "$tmp/alert.tmp"; mv "$tmp/alert.tmp" "$tmp/data/bridge/gotify.json"
+unset TEST_GOTIFY_CODE
+entry; [ "$(push_count)" = 6 ]
+unset TEST_SYNC
+entry; check; [ "$(push_count)" = 7 ]
+echo "Gotify incident, recovery, deduplication and failure isolation regressions passed"

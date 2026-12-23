@@ -25,7 +25,7 @@ age=$(($(date +%s)-last))
 max="${HEALTH_MAX_AGE_SECONDS:-900}"
 case "$max" in ''|*[!0-9]*) fail "Invalid HEALTH_MAX_AGE_SECONDS";; esac
 [ "$last" -gt 0 ] && [ "$age" -le "$max" ] || fail "No recent successful $mode cycle (reason=$reason, age=${age}s)"
-case "$reason" in ok) ;; temporary-failure) [ "$failures" -lt 3 ] || fail "Repeated sync failure";; *) fail "Sync blocked: $reason";; esac
+case "$reason" in ok) ;; degraded) fail "Degraded: $(jq -r ' .quarantined // 0 ' "$status") quarantined TaskNote(s); unrelated tasks continue";; temporary-failure) [ "$failures" -lt 3 ] || fail "Repeated sync failure";; *) fail "Sync blocked: $reason";; esac
 if [ -d /data/bridge/conflicts ] && [ -n "$(find /data/bridge/conflicts -type f -name '*.md' -print -quit)" ]; then fail "Retained conflict report needs review"; fi
 [ ! -e /data/bridge/pending.json ] || fail "Pending WebDAV publication requires recovery"
 if [ "$mode" = sync ]; then

@@ -1,0 +1,3 @@
+- [x] Safe tracked-file isolation, recovery, health reporting and bounded read retries; Go tests.
+- [x] Optional Gotify notifications and persistent deduplication; shell regressions.
+- [x] Deployment configuration, docs and release version.

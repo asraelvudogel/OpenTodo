@@ -6122,6 +6122,10 @@
           "type": "integer",
           "description": "1 for an empty-operation API compatibility check, not a sync"
         },
+        "quarantined": {
+          "type": "integer",
+          "description": "tracked TaskNotes held without mutation due to invalid identity"
+        },
         "written": {
           "type": "integer",
           "description": "project files and task notes written"

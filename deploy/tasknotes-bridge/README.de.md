@@ -105,7 +105,7 @@ automatisch weiter.
 
 - Bridge stoppen, vollständigen bisherigen /data-Ordner sichern. Auch
   OpenTodo und Nextcloud regelmäßig sichern.
-- BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.7
+- BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.8
   ändern, sobald Release-CI und Veröffentlichung erfolgreich waren.
 - SSD-Mount, PUID/PGID, Token und WebDAV-Konfiguration beibehalten.
 - Im Bridge-Service die bisherige feste Serverversion entfernen:
@@ -185,3 +185,51 @@ Die Server- und Android-Versionen bleiben offiziell. GitHub Actions bauen
 Bridge-Images und prüfen täglich die Kompatibilität zum aktuellen offiziellen Release. Integrationsbranches werden nur bei manuell angeforderter Quellcode-Integration vorbereitet. Keine automatische produktive Bereitstellung.
 
 [Englische Referenz mit allen Details](README.md) · [Lizenz](../../LICENSE)
+
+## Fehlerisolierung und Gotify ab v0.1.8
+
+Eine bereits bekannte TaskNote mit unvollständigem Frontmatter, fehlender
+TaskNotes-Kennung oder fehlender ID wird zurückgestellt. Die Bridge behält
+Datei, bisherige Aufgaben-ID, Hash und den letzten Abgleichsstand bei und
+synchronisiert unabhängige Aufgaben weiter. Auch wenn die zurückgestellte
+Datei danach fehlt, wird die Aufgabe nicht als gelöscht gewertet. Sobald
+die eindeutige ursprüngliche Identität wieder erkannt wird, wird die Aufgabe
+automatisch aufgenommen. Mehrdeutige IDs, unvollständige Inventare und offene
+Journale blockieren weiterhin aus Sicherheitsgründen. Bei HTTP 423 bleibt
+der bisherige Journalschutz bestehen. GET/PROPFIND werden bei transienten
+Transportfehlern oder HTTP 502/503/504 maximal zweimal wiederholt.
+
+In health.json stehen reason=degraded und die Anzahl quarantined.
+Docker zeigt dafür unhealthy an, auch wenn übrige Aufgaben weiterlaufen.
+
+### Gotify einrichten
+
+1. In Gotify eine neue Anwendung „TaskNotes Bridge“ anlegen.
+2. In Dockhand beim Bridge-Service diese Umgebungsvariablen setzen:
+
+```yaml
+GOTIFY_URL: https://gotify.example.org
+GOTIFY_TOKEN: ${GOTIFY_TOKEN:-}
+GOTIFY_ERROR_AFTER: "3"
+GOTIFY_REMINDER_SECONDS: "3600"
+```
+
+Den Anwendungstoken in Dockhand als geschützte Variable hinterlegen oder
+eine gemountete Token-Datei über GOTIFY_TOKEN_FILE angeben (hat Vorrang).
+Die URL ist die Basisadresse ohne /message; HTTPS bevorzugen. Ohne URL
+bleibt Gotify deaktiviert. Kritische Fehler bzw. Quarantäne werden sofort
+gemeldet, allgemeine temporäre Fehler erst nach drei aufeinanderfolgenden
+Fehlschlägen. Dauerhafte Fehler werden standardmäßig stündlich gemeldet
+(0 deaktiviert Erinnerungen). Nach erfolgreicher Synchronisation folgt
+eine Entwarnung. Der Benachrichtigungsstatus überlebt Neustarts. Gotify
+selbst darf ausfallen, ohne die Synchronisation zu stören; der Versand
+wird nach mindestens 60 Sekunden erneut versucht. Aus Datenschutzgründen
+enthalten Pushs nur Fehlerkategorie und Zähler, keine Dateinamen, Inhalte,
+URLs oder Zugangsdaten. Details stehen in den lokalen Logs.
+Ein gestoppter Container kann keine Nachricht mehr senden.
+
+Vor dem Update die Bridge stoppen und den vollständigen Datenordner
+sichern. BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.8
+ändern, sobald Release-CI das Image erfolgreich veröffentlicht hat.
+Die bestehende OpenTodo-Installation und alle übrigen Einstellungen
+beibehalten. Keine State- oder Journal-Dateien löschen.

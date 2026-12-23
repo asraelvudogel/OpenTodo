@@ -64,7 +64,30 @@ func (d DAV) request(ctx context.Context, method, raw string, body []byte, heade
 	}
 	copy := *c
 	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return copy.Do(req)
+	// Only idempotent reads are retried. Never blindly replay a PUT, MOVE
+	// or DELETE: their outcome may be unknown and journal recovery must
+	// verify content and original ETags.
+	if method != "GET" && method != "PROPFIND" {
+		return copy.Do(req)
+	}
+	for attempt := 0; ; attempt++ {
+		r, err := copy.Do(req)
+		if attempt == 2 || ctx.Err() != nil || (err == nil && r.StatusCode != 502 && r.StatusCode != 503 && r.StatusCode != 504) {
+			return r, err
+		}
+		if r != nil {
+			r.Body.Close()
+		}
+		timer := time.NewTimer(time.Duration(250<<attempt) * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+		req = req.Clone(ctx)
+		req.Body, _ = req.GetBody()
+	}
 }
 
 type davHTTPError struct {
@@ -669,12 +692,13 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 			}
 		}
 	}
-	for _, p := range st.TaskNotes.Notes {
-		if f, ok := before[p]; ok && !set.isTaskNote(ParseFront(string(f.Data))) {
-			return nil, fmt.Errorf("tracked TaskNote no longer has valid task identity: %s", p)
-		}
+	holds, err := taskNoteHolds(st.TaskNotes, set, before)
+	if err != nil {
+		return nil, err
 	}
+	st.TaskNotes.Quarantined = holds
 	opts := o.Sync
+	opts.TaskNotesHolds = holds
 	opts.Dir, opts.State, opts.TaskNotesOnly = stage, st, true
 	opts.UserID = o.UserID
 	opts.TaskNotesArchive = archive != ""

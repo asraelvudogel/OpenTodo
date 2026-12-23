@@ -127,7 +127,21 @@ func (e *engine) scanNotes() error {
 		return err
 	}
 	sort.Strings(paths)
+	heldPaths := map[string]bool{}
+	for id, reason := range e.o.TaskNotesHolds {
+		p := e.st.TaskNotes.Notes[id]
+		heldPaths[p] = true
+		ns.taskOf[p] = id       // known identity remains available to other notes
+		e.racedTasks[id] = true // keep old base, advance global server cursor
+		e.rep.warn("TaskNote quarantined: %q (%s)", p, reason)
+		e.rep.event("skipped", e.notePath(p), id, "TaskNote quarantined: %s", reason)
+	}
+	e.rep.Quarantined = len(heldPaths)
 	for _, p := range paths {
+		if heldPaths[p] {
+			ns.plain[p] = true // reserve name; never parse/write this file
+			continue
+		}
 		b := raw[p]
 		h := hashOf(b)
 		unchanged := e.st.TaskNotes.Hashes[p] == h
@@ -310,7 +324,7 @@ func (e *engine) deletedNotes(m *mergeRun) {
 	}
 	for _, id := range sortedKeys(tn.Notes) {
 		p := tn.Notes[id]
-		if found[id] || e.o.TaskNotesArchive && tn.ArchiveOrigins[id] != "" {
+		if _, held := e.o.TaskNotesHolds[id]; held || found[id] || e.o.TaskNotesArchive && tn.ArchiveOrigins[id] != "" {
 			continue
 		}
 		title := m.av.text("task", id, "title")

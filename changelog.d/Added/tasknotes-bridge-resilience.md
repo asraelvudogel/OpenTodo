@@ -1,0 +1,1 @@
+TaskNotes Bridge 0.1.8: isolate tracked notes with invalid identity, preserve their merge base and recover automatically; expose degraded health, retry transient WebDAV reads and optionally notify Gotify on incidents and recovery with persistent deduplication.

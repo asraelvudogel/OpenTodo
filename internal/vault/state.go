@@ -174,6 +174,8 @@ type TaskNotesState struct {
 	// Hashes maps a note to the hash of the bytes last written or read.
 	Hashes   map[string]string `json:"hashes"`
 	Archived map[string]bool   `json:"archived,omitempty"`
+	// Quarantined preserves linked identity across incomplete or invalid DAV saves.
+	Quarantined map[string]string `json:"quarantined,omitempty"`
 }
 
 // Dir is the linked folder as a path on this machine.

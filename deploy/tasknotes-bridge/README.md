@@ -1,4 +1,4 @@
-# OpenTodo TaskNotes Bridge — v0.1.7 (experimental)
+# OpenTodo TaskNotes Bridge — v0.1.8 (experimental)
 
 AGPL-3.0; based on OpenTodo upstream. The server and mobile app remain unchanged.
 This is a pre-release: use a disposable Vault and test account first.
@@ -262,7 +262,7 @@ does not consume the cap. Retain the local deletion backup and conflict files.
 Use **dockhand-compose.yml**, not the developer docker-compose.yml. Copy its
 raw contents from the fork into Dockhand's Compose editor. Set variables in
 the stack's environment UI using .env.example as reference; do not commit
-secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.7`
+secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.8`
 (only available after the GitHub Actions publisher succeeds; private packages
 require registry credentials configured in Dockhand). OpenTodo defaults to
 the official image `ghcr.io/opentodoapp/opentodo:1.25.2`, internal port 8080,
@@ -304,7 +304,7 @@ Set the numeric Linux user and group in Dockhand's stack environment:
 ```dotenv
 PUID=1000
 PGID=1000
-BRIDGE_IMAGE=ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.7
+BRIDGE_IMAGE=ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.8
 ```
 
 The defaults are 1000:1000. Use the actual numeric UID/GID of your intended
@@ -371,7 +371,7 @@ ownership migration; do not make the directory world-writable.
 
 Stop only the bridge, back up its complete existing /data (including all pending
 journal and progress files), Nextcloud and the OpenTodo database. After release
-CI succeeds, set the bridge image to 0.1.7. Preserve the SSD mount, PUID/PGID,
+CI succeeds, set the bridge image to the current release (0.1.8 or later). Preserve the SSD mount, PUID/PGID,
 credentials and existing dry-run/deletion settings. If no journal is pending,
 preview the plan before enabling writes; a pending approved journal cannot be
 resumed in dry-run.
@@ -588,7 +588,59 @@ operations. The runtime compatibility gate does not require GitHub access.
 | 0.1.5 | 1.25.2 source | bounded ETag revalidation, explicit orphan migration | release workflow verifies official server and container |
 | 0.1.6 | 1.26.0 upstream merged into branch | durable 423 deferral, conditional publication and recovery | official server pin remains 1.25.2; confirm release CI before deployment |
 | 0.1.7 | unchanged source basis | CLI/API gate, incompatible-response guard, persistent approval/health regressions | official 1.25.2 release CI plus scheduled checks of latest official release; auto mode gates new versions at runtime |
+| 0.1.8 | unchanged source basis | quarantine, read retry, optional Gotify notifications | same CI gate; local Go and shell regressions |
 
 TaskNotes is not pinned to a single plugin release: static configuration and
 the documented tags schema are supported. Live Nextcloud/Cloudflare and the
 Dockhand UI are not exercised by local tests. No production data was used.
+
+## Incident containment and Gotify (0.1.8)
+
+A tracked note with incomplete YAML, a non-matching TaskNotes identification
+tag/property or missing/unreadable ID is quarantined. Its file and server task
+are left untouched; its ID, hash and previous merge base remain in the bridge
+state. Other safe tasks are synchronized normally. The persisted hold prevents
+accidental deletion even if the damaged file later disappears. A uniquely
+recognized note with the original ID is automatically reconciled. Conflicting
+IDs, ambiguous renames, incomplete inventories, deletion caps and unfinished
+publication journals still stop synchronization rather than guessing.
+The original file-level cause can be found in the local diagnostic log.
+The CLI retries GET/PROPFIND transport failures and HTTP 502/503/504 up to
+twice per request; it never blindly retries writes.
+
+Health reports `reason=degraded` and `quarantined` in health.json. Docker
+has no native degraded state, so this is unhealthy for operator visibility
+even while unaffected tasks continue. The HTTP 423 journal policy is
+unchanged: independent mutations in the approved journal can publish, but
+a new sync waits for that journal to complete.
+
+Optional Gotify: create an **application** in Gotify and set these variables
+in the tasknotes-bridge service (not the OpenTodo service):
+
+```yaml
+GOTIFY_URL: https://gotify.example.org
+GOTIFY_TOKEN: ${GOTIFY_TOKEN:-}
+GOTIFY_ERROR_AFTER: "3"
+GOTIFY_REMINDER_SECONDS: "3600"
+```
+
+Use the server base URL (not /message), preferably HTTPS; HTTP is supported
+for trusted internal Docker networks. Set the token in Dockhand's protected
+environment or mount a secret file read by GOTIFY_TOKEN_FILE (file takes
+precedence). Never commit the token. Empty GOTIFY_URL disables pushes.
+Critical sync errors, compatibility warnings, conflicts and quarantine are
+notified immediately; generic transient errors after three consecutive
+failures. Identical incident categories send at most once per reminder
+interval (0 disables reminders); a successful cycle after a delivered
+incident sends a recovery. Gotify delivery is bounded to 8 seconds, retries
+failed delivery after at least 60 seconds, and never blocks sync or affects
+its health. Alert state is persisted in /data/bridge/gotify.json across
+restarts. Raw CLI errors, task titles, URLs and credentials are not sent.
+Messages contain the incident category and counts, while the logs provide
+the detailed causes. The Docker healthcheck itself does not send pushes;
+a stopped container cannot notify about its own outage.
+
+Upgrade: stop the bridge, back up the entire persistent data directory and
+use image 0.1.8 only after CI publishes it. Keep the same UID/GID, mount,
+settings and tokens. Do not remove pending.json or reset state to clear an
+incident. No server update is required.
