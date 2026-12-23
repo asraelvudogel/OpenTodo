@@ -106,10 +106,15 @@ func TestBridgeArchiveLifecycle(t *testing.T) {
 		s = newServer(t)
 	}
 	id := s.create("tasks", map[string]any{"title": "Test"})
+	transport := &HTTPTransport{URL: s.url, Token: s.token, BridgeContract: true}
+	if err := transport.ProbeBridge(context.Background()); err != nil {
+		t.Fatalf("compatibility probe: %v", err)
+	}
+
 	d := &archiveDAVFixture{active: &testDAV{files: map[string]davFile{}}, archive: &testDAV{files: map[string]davFile{"old.md": {ETag: `"old"`, Data: []byte("---\ntags: [task, archived]\ncustom: keep\n---\n")}}}}
 	hs := httptest.NewServer(d)
 	defer hs.Close()
-	o := DAVOptions{DAV: DAV{Root: hs.URL + archiveTestRoot + "Tasks/", SettingsURL: hs.URL + archiveTestRoot + tnSettingsFile, Username: "user", Password: "pass", allowHTTP: true}, DataDir: t.TempDir(), Profile: "default", Server: s.url, UserID: s.user, Sync: Options{Transport: &HTTPTransport{URL: s.url, Token: s.token}, Loc: time.UTC, MaxDeletes: 1}}
+	o := DAVOptions{DAV: DAV{Root: hs.URL + archiveTestRoot + "Tasks/", SettingsURL: hs.URL + archiveTestRoot + tnSettingsFile, Username: "user", Password: "pass", allowHTTP: true}, DataDir: t.TempDir(), Profile: "default", Server: s.url, UserID: s.user, Sync: Options{Transport: transport, Loc: time.UTC, MaxDeletes: 1}}
 	run := func() {
 		t.Helper()
 		if _, err := SyncDAV(context.Background(), o); err != nil {

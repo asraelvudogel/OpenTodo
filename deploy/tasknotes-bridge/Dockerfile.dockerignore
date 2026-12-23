@@ -13,6 +13,8 @@
 !deploy/tasknotes-bridge/bootstrap.sh
 !deploy/tasknotes-bridge/entrypoint.sh
 !deploy/tasknotes-bridge/healthcheck.sh
+!deploy/tasknotes-bridge/compatibility.sh
+!deploy/tasknotes-bridge/UPSTREAM_VERSION
 internal/web/dist
 **/.env
 **/.env.*

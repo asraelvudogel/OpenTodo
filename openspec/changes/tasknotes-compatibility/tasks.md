@@ -1,0 +1,3 @@
+- [x] CLI schema, empty-op probe and defensive live reply validation; Go regressions
+- [x] Persistent compatibility gate, health check, mode/pin behavior and regression tests
+- [x] Docker configuration, scheduled isolated CI checks, docs and version bump

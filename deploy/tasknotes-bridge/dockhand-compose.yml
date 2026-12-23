@@ -18,7 +18,7 @@ services:
       timeout: 5s
       retries: 3
   tasknotes-bridge:
-    image: ${BRIDGE_IMAGE:-ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.6}
+    image: ${BRIDGE_IMAGE:-ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.7}
     deploy:
       replicas: ${BRIDGE_REPLICAS:-0}
     restart: unless-stopped
@@ -32,7 +32,9 @@ services:
       OPENTODO_TOKEN: ${OPENTODO_TOKEN:-}
       WEBDAV_TASKS_URL: ${WEBDAV_TASKS_URL:-}
       WEBDAV_ARCHIVE_URL: ${WEBDAV_ARCHIVE_URL:-}
-      OPENTODO_EXPECTED_VERSION: ${OPENTODO_EXPECTED_VERSION:-1.25.2}
+      OPENTODO_EXPECTED_VERSION: ${OPENTODO_EXPECTED_VERSION:-}
+      OT_COMPATIBILITY_MODE: ${OT_COMPATIBILITY_MODE:-auto}
+      OT_COMPATIBILITY_RECHECK_SECONDS: ${OT_COMPATIBILITY_RECHECK_SECONDS:-3600}
       HEALTH_MAX_AGE_SECONDS: ${HEALTH_MAX_AGE_SECONDS:-900}
       WEBDAV_SETTINGS_URL: ${WEBDAV_SETTINGS_URL:-}
       WEBDAV_USERNAME: ${WEBDAV_USERNAME:-}

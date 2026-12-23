@@ -3,16 +3,18 @@ package cli
 import (
 	"context"
 	"fmt"
-	"github.com/OpenTodoApp/opentodo/internal/vault"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/OpenTodoApp/opentodo/internal/vault"
 )
 
 func vaultWebDAV(a *App, ctx context.Context, g *globalFlags, args []string) error {
 	set := a.flagSet("vault webdav", g)
 	dir := set.String("data-dir", "/data/bridge", "private persistent state directory")
 	limit := set.Int("max-deletes", 5, "maximum deletions per sync")
+	check := set.Bool("compatibility-check", false, "check the server sync contract without task or WebDAV writes")
 	pos, err := parseArgs(set, "vault webdav", args)
 	if err != nil {
 		return a.helpOr("vault", err)
@@ -36,6 +38,31 @@ func vaultWebDAV(a *App, ctx context.Context, g *globalFlags, args []string) err
 	if *limit < 0 {
 		return usageErr("max-deletes must be nonnegative")
 	}
+	s, err := a.vaultConnect(ctx, g, *dir)
+	if err != nil {
+		return err
+	}
+	// Every WebDAV exchange rejects incomplete or incompatible replies instead
+	// of accepting Go's implicit zero values as real server data.
+	transport := s.opts.Transport.(*vault.HTTPTransport)
+	transport.BridgeContract = true
+	if *check {
+		if s.opts.UserID == "" {
+			return fmt.Errorf("incompatible OpenTodo account response: missing user ID")
+		}
+		if err := transport.ProbeBridge(ctx); err != nil {
+			return vaultErr(*dir, err)
+		}
+		// A distinctive success marker, not a real sync report.
+		if g.json {
+			return a.printJSON(struct {
+				Compatibility int `json:"compatibility"`
+				vault.Report
+			}{Compatibility: 1, Report: vault.Report{Warnings: []string{}, Events: []vault.Event{}}})
+		}
+		fmt.Fprintln(a.Stdout, "TaskNotes API compatibility check passed")
+		return nil
+	}
 	password := a.Getenv("WEBDAV_PASSWORD")
 	if file := a.Getenv("WEBDAV_PASSWORD_FILE"); file != "" {
 		b, err := os.ReadFile(file)
@@ -43,10 +70,6 @@ func vaultWebDAV(a *App, ctx context.Context, g *globalFlags, args []string) err
 			return err
 		}
 		password = strings.TrimRight(string(b), "\r\n")
-	}
-	s, err := a.vaultConnect(ctx, g, *dir)
-	if err != nil {
-		return err
 	}
 	s.opts.MaxDeletes = *limit
 	s.opts.TaskNotesImportOrphans = envTrue(a.Getenv("TASKNOTES_IMPORT_ORPHANS"))

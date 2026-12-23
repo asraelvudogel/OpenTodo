@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '43 4 * * *'
   workflow_dispatch:
+    inputs:
+      integrate_upstream:
+        type: boolean
+        description: Also prepare a reviewed source integration PR
+        default: false
 permissions:
   contents: write
   pull-requests: write
@@ -11,8 +16,55 @@ concurrency:
   group: tasknotes-bridge-upstream
   cancel-in-progress: false
 jobs:
-  integrate:
+  compatibility:
     if: github.repository == 'asraelvudogel/OpenTodo'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: tasknotes-webdav
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Determine latest official release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag=$(gh api repos/OpenTodoApp/OpenTodo/releases/latest --jq .tag_name)
+          version=${tag#v}
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Test existing bridge against latest unmodified official server
+        env:
+          VERSION: ${{ steps.latest.outputs.version }}
+        run: |
+          set -eu
+          go test ./internal/vault ./internal/cli
+          sh deploy/tasknotes-bridge/test-health.sh
+          docker run -d --name bridge-ci-server -p 127.0.0.1:18082:8080 -e OPENTODO_SETUP_TOKEN=bridge-ci-disposable-setup ghcr.io/opentodoapp/opentodo:"$VERSION"
+          trap 'docker logs bridge-ci-server; docker rm -fv bridge-ci-server' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:18082/healthz >/dev/null && break; sleep 2; done
+          BRIDGE_TEST_DISPOSABLE_SERVER=http://127.0.0.1:18082 BRIDGE_TEST_SERVER_VERSION="$VERSION" go test ./internal/vault -run '^TestBridgeArchiveLifecycle$' -count=1
+          echo "Existing bridge passes the isolated read/write lifecycle test for official OpenTodo $VERSION. No source merge or deployment required."
+      - if: failure()
+        name: Report compatibility failure (deduplicated)
+        env:
+          VERSION: ${{ steps.latest.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Bridge compatibility check failed: OpenTodo ${VERSION:-release detection}"
+          existing=$(gh issue list --state open --search "in:title $title" --json title --jq '.[].title' | grep -Fx "$title" || true)
+          if [ -z "$existing" ]; then
+            gh issue create --title "$title" --body "Current bridge failed checks against the latest official server. Review ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. No production deployment or automatic merge was performed."
+          fi
+  integrate:
+    if: github.repository == 'asraelvudogel/OpenTodo' && github.event_name == 'workflow_dispatch' && inputs.integrate_upstream
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

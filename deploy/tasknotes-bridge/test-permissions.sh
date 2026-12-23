@@ -3,6 +3,7 @@
 set -eu
 image="${1:-bridge-ci}"
 tmp=$(mktemp -d)
+here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 vol=$(docker volume create)
 cleanup() { docker volume rm "$vol" >/dev/null 2>&1 || true; rm -rf "$tmp"; }
 trap cleanup EXIT
@@ -15,9 +16,17 @@ set -eu
 [ "$(id -G)" = "$PGID" ]
 grep -Eq '^CapEff:[[:space:]]+0+$' /proc/self/status
 [ "$(cat /data/bridge/state.fixture)" = "existing sync state" ]
+case "$*" in
+  schema) cat /schema.json; exit 0;;
+  *--compatibility-check*) echo '{"compatibility":1,"written":0,"created":0,"updated":0,"trashed":0,"conflicts":0}'; exit 0;;
+esac
 printf 'runtime %s:%s\n' "$(id -u)" "$(id -g)" > /data/bridge/run.fixture
 MOCK
-chmod 755 "$tmp/ot"
+cat > "$tmp/curl" <<'MOCK'
+#!/bin/sh
+echo '{"status":"ok","version":"1.25.2"}'
+MOCK
+chmod 755 "$tmp/ot" "$tmp/curl"
 docker run --rm --entrypoint sh -v "$vol:/data" "$image" -ec '
   mkdir -p /data/bridge
   printf "existing sync state\n" > /data/bridge/state.fixture
@@ -30,7 +39,9 @@ run() {
     --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
     --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges:true \
     -e PUID="$1" -e PGID="$2" -v "$vol:/data" \
-    -v "$tmp/ot:/usr/local/bin/ot:ro" "$image" --dry-run
+    -e OPENTODO_URL=http://fixture -e OPENTODO_TOKEN=test \
+    -v "$here/../../internal/cli/testdata/schema.golden.json:/schema.json:ro" \
+    -v "$tmp/curl:/usr/bin/curl:ro" -v "$tmp/ot:/usr/local/bin/ot:ro" "$image" --dry-run
 }
 run 1234 2345
 run 3456 4567
@@ -59,6 +70,8 @@ docker run --rm --entrypoint sh -v "$vol:/data:ro" "$image" -ec '
   [ "$(stat -c "%u:%g" /data/bridge/state.fixture)" = "3456:4567" ]
 '
 # The existing fully rootless override remains possible for prepared volumes.
-docker run --rm --read-only --cap-drop ALL --user 3456:4567 --security-opt no-new-privileges:true \
-  -e PUID=3456 -e PGID=4567 -v "$vol:/data" -v "$tmp/ot:/usr/local/bin/ot:ro" "$image" --dry-run
+docker run --rm --read-only --tmpfs /tmp:mode=1777,size=32m --cap-drop ALL --user 3456:4567 --security-opt no-new-privileges:true \
+  -e PUID=3456 -e PGID=4567 -v "$vol:/data" -e OPENTODO_URL=http://fixture -e OPENTODO_TOKEN=test \
+    -v "$here/../../internal/cli/testdata/schema.golden.json:/schema.json:ro" \
+    -v "$tmp/curl:/usr/bin/curl:ro" -v "$tmp/ot:/usr/local/bin/ot:ro" "$image" --dry-run
 echo "Container identity and ownership migration regressions passed"

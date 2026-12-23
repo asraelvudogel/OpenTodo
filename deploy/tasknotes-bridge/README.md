@@ -1,4 +1,4 @@
-# OpenTodo TaskNotes Bridge — v0.1.6 (experimental)
+# OpenTodo TaskNotes Bridge — v0.1.7 (experimental)
 
 AGPL-3.0; based on OpenTodo upstream. The server and mobile app remain unchanged.
 This is a pre-release: use a disposable Vault and test account first.
@@ -7,7 +7,8 @@ This is a pre-release: use a disposable Vault and test account first.
 
 - [Installation in Dockhand](#docker--dockhand-no-ssh-no-local-build)
 - [SSD bind mount](#prepared-ssd-bind-mount)
-- [Upgrade and locked files](#upgrading-to-016)
+- [Automatic compatibility checks and upgrade](#upgrading-to-017)
+- [Locked files](#upgrading-to-016)
 - [Migration](#upgrading-to-015)
 - [All supported properties and limitations](#property-mapping-012)
 - [Wikilinks and attachments](#wikilinks-and-attachments)
@@ -261,9 +262,9 @@ does not consume the cap. Retain the local deletion backup and conflict files.
 Use **dockhand-compose.yml**, not the developer docker-compose.yml. Copy its
 raw contents from the fork into Dockhand's Compose editor. Set variables in
 the stack's environment UI using .env.example as reference; do not commit
-secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.6`
+secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.7`
 (only available after the GitHub Actions publisher succeeds; private packages
-require registry credentials configured in Dockhand). OpenTodo is pinned to
+require registry credentials configured in Dockhand). OpenTodo defaults to
 the official image `ghcr.io/opentodoapp/opentodo:1.25.2`, internal port 8080,
 external port 8082. Use the Docker host's LAN IP as OPENTODO_BIND if Zoraxy
 runs on a different host, with a firewall; otherwise keep loopback.
@@ -279,8 +280,9 @@ runs on a different host, with a firewall; otherwise keep loopback.
    stopped or via a separate one-shot container using the same volume; never
    run a second sync concurrently). The background JSON plan is private.
 5. After reviewing a disposable test, set TASKNOTES_DRY_RUN=false and the
-   reviewed deletion cap (e.g. 1), then redeploy. Do not configure auto-heal or
-   automatic image upgrades for this stack.
+   reviewed deletion cap (e.g. 1), then redeploy. Do not configure auto-heal.
+   OpenTodo can be updated independently using the compatibility gate below;
+   keep versioned bridge images and regular server/database backups.
 6. Existing installations: in Dockhand inspect the actual names of the
    mounted data volumes first. Set OPENTODO_DATA_VOLUME and BRIDGE_DATA_VOLUME
    to these exact names. Defaults assume the original tasknotes-bridge compose
@@ -302,7 +304,7 @@ Set the numeric Linux user and group in Dockhand's stack environment:
 ```dotenv
 PUID=1000
 PGID=1000
-BRIDGE_IMAGE=ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.6
+BRIDGE_IMAGE=ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.7
 ```
 
 The defaults are 1000:1000. Use the actual numeric UID/GID of your intended
@@ -364,6 +366,74 @@ must also be writable by that identity. Use UID 1000 in the Dockhand console
 if the bridge runs as UID 1000. Do not run ot as root.
 If the mount rejects chown, the explicit non-root user avoids the bootstrap
 ownership migration; do not make the directory world-writable.
+
+## Upgrading to 0.1.7
+
+Stop only the bridge, back up its complete existing /data (including all pending
+journal and progress files), Nextcloud and the OpenTodo database. After release
+CI succeeds, set the bridge image to 0.1.7. Preserve the SSD mount, PUID/PGID,
+credentials and existing dry-run/deletion settings. If no journal is pending,
+preview the plan before enabling writes; a pending approved journal cannot be
+resumed in dry-run.
+
+For independent OpenTodo image updates, set these in Dockhand's **bridge
+service environment** (or replace the relevant lines of its Compose file):
+
+```yaml
+OT_COMPATIBILITY_MODE: ${OT_COMPATIBILITY_MODE:-auto}
+OPENTODO_EXPECTED_VERSION: ${OPENTODO_EXPECTED_VERSION:-}
+OT_COMPATIBILITY_RECHECK_SECONDS: ${OT_COMPATIBILITY_RECHECK_SECONDS:-3600}
+```
+
+Remove the old 1.25.2 value from the stack's OPENTODO_EXPECTED_VERSION
+variable, including any old Compose fallback. An explicit nonempty expected
+version remains a hard pin in every mode. Keep the official server image as
+it is for the bridge upgrade; afterwards choose your OpenTodo update policy
+independently. Do not change data directories or delete pending journals.
+
+### Compatibility policy
+
+The bridge runs its own forked `ot` binary, not a CLI in the OpenTodo server
+container. A hash of the remote server's CLI is not exposed by the API and
+would not establish compatibility of the bridge's actual client.
+
+- Before each cycle (also the container's one-shot entrypoint), hash the
+  actual local CLI binary with SHA-256 and read the authenticated server
+  version. The Docker healthcheck independently checks these identities.
+- A new combination, expired approval (hourly by default, minimum 60 s),
+  changed credentials or mode triggers the local `ot schema` check, the
+  server's OpenAPI request/response contract check and an authenticated
+  empty-op sync exchange through the actual bridge CLI. The probe never
+  publishes WebDAV changes or sends task operations, and uses a separate
+  device without acknowledgements. Server-internal request/device bookkeeping
+  is possible. Its only persistent bridge output is private approval metadata
+  in `/data/bridge/compatibility.json`; no sync cursor or task state changes.
+- Compatible: persist the last successful tuple atomically, continue normal
+  sync, including existing pending journal recovery. Incompatible: stop
+  before invoking synchronization, report `reason=compatibility` /
+  `compatibility=blocked` in health.json, retain state and retry each interval.
+  Health separately reports a changed identity before its next sync cycle.
+- A malformed real sync response also fails closed before it can be treated
+  as a valid empty inventory. The current approval is invalidated and the
+  next cycle rechecks. Ordinary conflict, 423 retry and deletion safeguards
+  are unchanged.
+
+| Mode | Behavior |
+| --- | --- |
+| auto (default) | Automatically approve a new combination after passing the checks. Block on failure. |
+| strict | Require the CLI checksum baked into this image and its tested official server version (or explicit operator pin), plus the checks. |
+| warn | Warn on failed CLI/API compatibility checks and allow the normal sync to try. Explicit pins, unavailable authenticated identity and defensive live reply validation are never bypassed. Not recommended for unattended updates. |
+
+The probe tests structure and read/empty-op behavior, not every possible real
+write or semantic change. CI separately exercises a disposable server with
+real create/update/archive/restore operations, without production data.
+CI reports failures on GitHub; its results are not a runtime remote allowlist.
+The runtime does not contact GitHub. Same-version rebuilds are rechecked
+periodically, not detected immediately by version alone. An upgrade in the
+middle of a sync and server/database migrations are not transactional.
+Maintain backups; if a regression is reported, stop the bridge and investigate.
+Direct console commands invoking `ot` intentionally bypass the container
+gate; use the entrypoint for normal one-shot previews.
 
 ## Upgrading to 0.1.6
 
@@ -478,9 +548,7 @@ API operation exchange. The health probe is lightweight and only checks Tasks
 directly, not the entire archive/settings inventory. See Docker health output
 in Dockhand or read health.json from the mounted volume.
 
-An explicit OPENTODO_EXPECTED_VERSION blocks cycles against a mismatching
-authenticated version. The health check also reports mismatch. This is a
-version pin, not a guarantee of universal feature compatibility. A temporary
+See the [compatibility policy](#compatibility-policy) for automatic checks and optional explicit version pinning. A temporary
 sync failure is tolerated for up to two cycles if the last success is recent
 (default HEALTH_MAX_AGE_SECONDS=900); Docker additionally retries three times.
 Authentication, configuration, conflicts and deletion guard show unhealthy.
@@ -501,17 +569,16 @@ the fork and run the test/publish workflow. For an existing release, use a
 new bridge version rather than overwriting the old release. The GHCR
 package may need to be made public in its package settings.
 
-Upstream integration detects GitHub's latest non-prerelease, merges the
-upstream tag into an isolated bridge-integration/<version> branch, runs tests
-and image build, then pushes the branch and creates a review PR; failures
-create deduplicated issues. Never automatically merges or deploys. GitHub
-requires the schedule and workflow_dispatch file to exist on the repository's
-**default branch**. Because tasknotes-webdav is not main, enable the schedule
-by reviewed copy/PR of tasknotes-bridge-upstream.yml to main (do not change
-the default branch solely for this). In Settings → Actions → General enable
-Actions and allow GitHub Actions to create pull requests; enable Issues if
-disabled. Check upstream PR results before updating VERSION, UPSTREAM_VERSION,
-the pins and this matrix. Existing integration branches require manual review.
+The scheduled upstream workflow detects GitHub's latest non-prerelease and
+tests the **existing** bridge against that official image in a disposable
+server. Successful tests require no source merge or manual PR approval.
+Failures create deduplicated issues; there is no production deployment.
+Manually dispatch the workflow with integrate_upstream=true only when a source
+integration is desired: it merges into an isolated bridge-integration/<version>
+branch, runs tests, and opens a review PR without merging it. The schedule
+requires the workflow on the default branch (currently tasknotes-webdav).
+GitHub Actions needs permission to create issues and pull requests for these
+operations. The runtime compatibility gate does not require GitHub access.
 
 | Bridge | OpenTodo upstream basis | Local Go/real API suite | Published image compatibility |
 | --- | --- | --- | --- |
@@ -520,6 +587,7 @@ the pins and this matrix. Existing integration branches require manual review.
 | 0.1.4 | 1.25.2 source | unchanged sync engine; container identity and ownership regression added | official 1.25.2 image and permission tests in release workflow |
 | 0.1.5 | 1.25.2 source | bounded ETag revalidation, explicit orphan migration | release workflow verifies official server and container |
 | 0.1.6 | 1.26.0 upstream merged into branch | durable 423 deferral, conditional publication and recovery | official server pin remains 1.25.2; confirm release CI before deployment |
+| 0.1.7 | unchanged source basis | CLI/API gate, incompatible-response guard, persistent approval/health regressions | official 1.25.2 release CI plus scheduled checks of latest official release; auto mode gates new versions at runtime |
 
 TaskNotes is not pinned to a single plugin release: static configuration and
 the documented tags schema are supported. Live Nextcloud/Cloudflare and the

@@ -3,6 +3,7 @@
 set -eu
 fail(){ echo "$*" >&2; exit 1; }
 status=/data/bridge/health.json
+. /compatibility.sh
 [ -s "$status" ] || fail "No completed bridge cycle yet"
 reason=$(jq -er '.reason' "$status") || fail "Invalid health status"
 # Report locks even during first import, before a successful cycle exists.
@@ -12,6 +13,10 @@ if [ "$reason" = file-locked ]; then
   pending=$(jq -r '.pending_mutations // 0' "$status")
   next=$(jq -r '.next_retry_at // 0' "$status")
   fail "Sync deferred: file-locked (HTTP 423), locked mutations=$locked, pending=$pending, next_retry_at=$next"
+fi
+if [ "$reason" = compatibility ]; then
+  detail=$(jq -r '.compatibility_detail // "check failed"' "$status")
+  fail "Sync blocked: compatibility ($detail)"
 fi
 last=$(jq -er '.last_success' "$status")
 failures=$(jq -er '.consecutive_failures' "$status")
@@ -26,15 +31,21 @@ if [ -d /data/bridge/conflicts ] && [ -n "$(find /data/bridge/conflicts -type f 
 if [ "$mode" = sync ]; then
   jq -e 'type == "object"' /data/bridge/.opentodo/state.json >/dev/null || fail "Persistent sync state missing or invalid"
 fi
-# Authenticated health reveals the version (anonymous health hides it).
-api=$(curl --silent --show-error --fail --max-time 8 -H "Authorization: Bearer ${OPENTODO_TOKEN:-}" "${OPENTODO_URL%/}/api/v1/health") || fail "OpenTodo API unreachable"
-version=$(printf '%s' "$api" | jq -er 'select(.status=="ok") | .version | select(length>0)') || fail "OpenTodo API authentication or health failed"
-if [ -n "${OPENTODO_EXPECTED_VERSION:-}" ]; then
-  [ "${version#v}" = "${OPENTODO_EXPECTED_VERSION#v}" ] || fail "Unverified OpenTodo version: $version; expected $OPENTODO_EXPECTED_VERSION"
-fi
+# Detect updates even between cycles, without approving or writing anything.
+compat_identity || fail "Sync blocked: compatibility ($compat_detail)"
+compat_strict || fail "Sync blocked: compatibility ($compat_detail)"
+checked=$(jq -er '.compatibility_key' "$status") || fail "Compatibility check pending"
+[ "$checked" = "$compat_key" ] || fail "OpenTodo/CLI identity changed; compatibility check pending"
+compat=$(jq -er '.compatibility' "$status") || fail "Compatibility check pending"
+case "$compat" in
+  approved) jq -e --arg key "$compat_key" '.key==$key and .status=="approved"' "$compat_file" >/dev/null 2>&1 || fail "Compatibility approval missing";;
+  warning) [ "$compat_mode" = warn ] || fail "Compatibility warning not allowed";;
+  *) fail "Compatibility check pending";;
+esac
+version=$compat_version
 # Depth 0 only, no write, no credentials or URL printed.
 password="${WEBDAV_PASSWORD:-}"
 if [ -n "${WEBDAV_PASSWORD_FILE:-}" ]; then password=$(cat "$WEBDAV_PASSWORD_FILE"); fi
 code=$(curl --proto =https --silent --max-time 8 -o /dev/null -w '%{http_code}' --user "${WEBDAV_USERNAME:-}:$password" -X PROPFIND -H 'Depth: 0' -H 'Content-Type: application/xml' --data '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>' "$WEBDAV_TASKS_URL") || fail "WebDAV unreachable"
 [ "$code" = 207 ] || fail "WebDAV authentication or access failed (HTTP $code)"
-echo "Healthy: $mode, last success ${age}s ago, OpenTodo $version; authenticated API and WebDAV; policy=$reason"
+echo "Healthy: $mode, last success ${age}s ago, OpenTodo $version; authenticated API and WebDAV; policy=$reason; compatibility=$compat"

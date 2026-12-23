@@ -4,10 +4,17 @@ umask 077
 interval="${SYNC_INTERVAL_SECONDS:-30}"
 case "$interval" in ''|*[!0-9]*) echo "Invalid sync interval" >&2; exit 2;; esac
 [ "$interval" -ge 5 ] || exit 2
-if [ "$#" -gt 0 ]; then
-  exec flock -n /data/sync.lock ot vault webdav "$@"
-fi
 mkdir -p /data/bridge
+. /compatibility.sh
+exec 9>>/data/sync.lock
+if [ "$#" -gt 0 ]; then
+  flock -n 9 || exit 1
+  for arg do
+    case "$arg" in --server|--server=*|-server|-server=*|--profile|--profile=*|-profile|-profile=*|--workspace|--workspace=*|-workspace|-workspace=*) echo "Manual server/profile/workspace overrides bypass configured compatibility identity; use environment configuration instead" >&2; exit 2;; esac
+  done
+  if ! compat_gate; then echo "Bridge compatibility blocked: $compat_detail" >&2; exit 1; fi
+  exec ot vault webdav "$@"
+fi
 trap 'exit 0' TERM INT
 status=/data/bridge/health.json
 out=$(mktemp)
@@ -27,18 +34,25 @@ while :; do
   reason=ok
   conflicts=0
   warnings=0
-  # Do not sync against an unexpected explicitly pinned server version.
+  # Hold the same lock from preflight through the sync; no pending
+  # publication can start before the gate approves the current identity.
   : > "$out"; : > "$err"
-  version_ok=true
-  if [ -n "${OPENTODO_EXPECTED_VERSION:-}" ]; then
-    actual=$(curl -fsS --max-time 8 -H "Authorization: Bearer ${OPENTODO_TOKEN:-}" "${OPENTODO_URL%/}/api/v1/health" 2>/dev/null | jq -r '.version // empty' || true)
-    if [ -z "$actual" ]; then
-      version_ok=false; echo 'API authentication or health/version unavailable' > "$err"
-    elif [ "${actual#v}" != "${OPENTODO_EXPECTED_VERSION#v}" ]; then
-      version_ok=false; echo 'OpenTodo incompatible with configured expected version' > "$err"
-    fi
+  gate_ok=false
+  compat_state=blocked; compat_detail="sync lock busy"; compat_key=; compat_version=; compat_sha=
+  if flock -n 9; then
+    if compat_gate; then gate_ok=true
+    else printf 'Bridge compatibility blocked: %s\n' "$compat_detail" > "$err"; fi
+  else
+    echo "Bridge sync lock busy; retrying after interval" >&2
+    sleep "$interval" & wait $!
+    continue
   fi
-  if [ "$version_ok" = true ] && flock -n /data/sync.lock ot --json vault webdav >"$out" 2>"$err" && jq -e 'type == "object" and has("conflicts")' "$out" >/dev/null; then
+  sync_rc=1
+  if [ "$gate_ok" = true ]; then
+    sync_rc=0
+    ot --json vault webdav >"$out" 2>"$err" || sync_rc=$?
+  fi
+  if [ "$sync_rc" = 0 ] && jq -e 'type == "object" and ([.tasks,.created,.updated,.trashed,.written,.conflicts,.cursor] | all(type=="number" and .>=0 and floor==.)) and has("warnings") and ((.warnings|type)=="array" or .warnings==null)' "$out" >/dev/null; then
     last=$(date +%s)
     [ "$mode" != sync ] || last_real=$last
     failures=0
@@ -49,12 +63,21 @@ while :; do
   else
     failures=$((failures+1))
     reason=temporary-failure
-    if grep -qi 'deletion guard\|deletion cap' "$err" "$out"; then reason=deletion-guard
+    if [ "$gate_ok" = false ] && [ "$compat_detail" != "sync lock busy" ]; then reason=compatibility
+    elif [ "$sync_rc" = 0 ]; then reason=compatibility; compat_detail="Invalid CLI sync report"
+    elif grep -qi 'deletion guard\|deletion cap' "$err" "$out"; then reason=deletion-guard
     elif grep -Eqi 'HTTP (401|403)|unauthorized|forbidden|invalid token|credentials|authentication' "$err" "$out"; then reason=authentication
     elif grep -Eqi 'file-locked|HTTP 423' "$err" "$out"; then reason=file-locked
     elif grep -Eqi 'conflict|changed during|pending journal|HTTP 412' "$err" "$out"; then reason=conflict
-    elif grep -Eqi 'refused|unknown.field|newer ot|incompatible' "$err" "$out"; then reason=compatibility
+    elif grep -Eqi 'refused|unknown.field|newer ot|incompatible' "$err" "$out"; then reason=compatibility; compat_detail="CLI reported an incompatible sync contract"
     elif grep -Eqi 'not found|configuration|invalid WebDAV|HTTP 404' "$err" "$out"; then reason=configuration
+    fi
+    if [ "$reason" = compatibility ]; then
+      compat_state=blocked
+      # Invalidate only the current identity, not a prior known-good rollback.
+      if [ -n "$compat_key" ] && jq -e --arg key "$compat_key" '.key==$key' "$compat_file" >/dev/null 2>&1; then
+        rm -f "$compat_file"
+      fi
     fi
     # Error details for the operator; never log JSON reports or credentials.
     cat "$err" >&2
@@ -75,8 +98,9 @@ while :; do
     pending=$(jq -er '[.entries[] | select(.done != true)] | length' "$progress" 2>/dev/null || echo 0)
     next_retry=$(jq -er '[.entries[] | select(.done != true and (.retry_at // 0) > 0) | .retry_at] | min // 0' "$progress" 2>/dev/null || echo 0)
   fi
-  jq -n --argjson locked "$locked" --argjson pending "$pending" --argjson retry "$next_retry" --arg reason "$reason" --arg mode "$mode" --argjson start "$started" --argjson success "$last" --argjson real "$last_real" --argjson failures "$failures" --argjson conflicts "$conflicts" --argjson warnings "$warnings" \
-    '{reason:$reason,mode:$mode,last_attempt:$start,last_success:$success,last_real_sync:$real,consecutive_failures:$failures,conflicts:$conflicts,warnings:$warnings,locked_mutations:$locked,pending_mutations:$pending,next_retry_at:$retry}' > "$status.tmp"
+  jq -n --arg compatibility "$compat_state" --arg compatibility_detail "$compat_detail" --arg compatibility_key "$compat_key" --arg server_version "$compat_version" --arg cli_sha256 "$compat_sha" --arg compatibility_mode "$compat_mode" --argjson locked "$locked" --argjson pending "$pending" --argjson retry "$next_retry" --arg reason "$reason" --arg mode "$mode" --argjson start "$started" --argjson success "$last" --argjson real "$last_real" --argjson failures "$failures" --argjson conflicts "$conflicts" --argjson warnings "$warnings" \
+    '{reason:$reason,mode:$mode,last_attempt:$start,last_success:$success,last_real_sync:$real,consecutive_failures:$failures,conflicts:$conflicts,warnings:$warnings,locked_mutations:$locked,pending_mutations:$pending,next_retry_at:$retry,compatibility:$compatibility,compatibility_detail:$compatibility_detail,compatibility_key:$compatibility_key,server_version:$server_version,cli_sha256:$cli_sha256,compatibility_mode:$compatibility_mode}' > "$status.tmp"
   mv -f "$status.tmp" "$status"
+  flock -u 9
   sleep "$interval" & wait $!
 done

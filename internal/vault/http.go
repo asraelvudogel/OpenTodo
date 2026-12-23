@@ -15,9 +15,10 @@ import (
 // HTTPTransport exchanges with a server over `POST /api/v1/sync` with a
 // bearer token.
 type HTTPTransport struct {
-	URL    string // the server's base URL
-	Token  string
-	Client *http.Client
+	URL            string // the server's base URL
+	Token          string
+	Client         *http.Client
+	BridgeContract bool // WebDAV requires explicit, typed sync reply fields.
 }
 
 // UnreachableError is a request that got no answer from the server.
@@ -82,6 +83,9 @@ func (h *HTTPTransport) Exchange(ctx context.Context, req Request) (Reply, error
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&env)
 		return Reply{}, &HTTPError{Status: resp.StatusCode, Code: env.Error.Code, Message: env.Error.Message}
+	}
+	if h.BridgeContract {
+		return decodeBridgeReply(resp.Body)
 	}
 	var rep Reply
 	if err := json.NewDecoder(resp.Body).Decode(&rep); err != nil {

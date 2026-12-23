@@ -81,6 +81,58 @@ Struktur vornehmen.
 - Erst nach erfolgreichen Tests mit aktuellem Backup zum Produktiv-Vault wechseln.
   Für einen anderen Account/Vault einen separaten Bridge-State einrichten.
 
+## Automatische Kompatibilitätsprüfung ab v0.1.7
+
+Die Bridge besitzt ihre eigene modifizierte ot-CLI. Ein Update des offiziellen
+OpenTodo-Containers verändert diese nicht. Deshalb prüft die Bridge vor jedem
+Sync die SHA-256-Prüfsumme der **lokalen** CLI und die authentifiziert gemeldete
+Serverversion. Geänderte Kombinationen werden automatisch auf das CLI-Schema,
+das veröffentlichte OpenAPI-Schema für den Sync und einen funktionalen
+API-Aufruf mit leerer Operationsliste geprüft. Dabei werden keine Aufgaben
+angelegt, geändert oder gelöscht, keine WebDAV-Dateien berührt und kein
+Sync-Cursor oder Journal verändert. Eine erfolgreiche Freigabe wird unabhängig
+vom bisherigen Sync-State in /data/bridge/compatibility.json gespeichert.
+Unveränderte Kombinationen werden standardmäßig stündlich nochmals geprüft.
+
+Bei nicht kompatibler CLI/API pausiert die Bridge **vor** dem Sync, auch vor
+dem Wiederaufnehmen eines ausstehenden Journals. In Dockhand erscheint
+unhealthy, in health.json reason=compatibility. Sie versucht die Prüfung beim
+nächsten Zyklus erneut, ohne das Journal zu löschen oder den Container
+selbstständig neu zu starten. Eine kompatible spätere Version läuft wieder
+automatisch weiter.
+
+### Update in Dockhand
+
+- Bridge stoppen, vollständigen bisherigen /data-Ordner sichern. Auch
+  OpenTodo und Nextcloud regelmäßig sichern.
+- BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.7
+  ändern, sobald Release-CI und Veröffentlichung erfolgreich waren.
+- SSD-Mount, PUID/PGID, Token und WebDAV-Konfiguration beibehalten.
+- Im Bridge-Service die bisherige feste Serverversion entfernen:
+  OPENTODO_EXPECTED_VERSION leer lassen; bei altem Compose auch den
+  Fallback `:-1.25.2` auf `:-` ändern. Der neue Compose enthält diese Änderung.
+- OT_COMPATIBILITY_MODE=auto (Standard); danach kann OpenTodo unabhängig
+  aktualisiert werden. OT_COMPATIBILITY_RECHECK_SECONDS=3600 ist optional.
+- Bei offenem pending.json nicht auf Dry-Run wechseln (dieser kann das
+  Journal nicht fortsetzen). Ansonsten vor Aktivierung der Schreibzugriffe
+  wie bisher einen Dry-Run prüfen.
+
+| Modus | Verhalten |
+|---|---|
+| auto | Unbekannte Kombination testen, bei Erfolg automatisch akzeptieren; sonst blockieren. |
+| strict | Nur Prüfsumme des gebauten Images und dessen getestete Serverversion bzw. expliziten Pin erlauben; zusätzlich prüfen. |
+| warn | Bei einer fehlgeschlagenen Kompatibilitätsprüfung warnen und Sync versuchen (nicht empfohlen); expliziter Pin und grundlegende Schutzprüfungen bleiben aktiv. |
+
+Der tägliche GitHub-Workflow testet zusätzlich die vorhandene Bridge gegen
+das neueste offizielle Server-Release mit einem **isolierten Testkonto** und
+WebDAV-Testserver. Erfolgreiche Tests benötigen keinen Merge und keine
+manuelle Freigabe. Fehler erzeugen ein GitHub-Issue. Die Prüfergebnisse sind
+kein vom Container abgefragtes Freigabeverzeichnis. Automatische Tests können
+nicht sämtliche Änderungen der Schreibsemantik erkennen; ein Server-Update
+mit unveränderter Versionsmeldung fällt erst bei der periodischen Prüfung
+oder geänderten Live-Antworten auf. Datenbankmigrationen bei Serverupdates
+sind unabhängig von der Bridge. Backups bleiben daher erforderlich.
+
 ## Gesperrte Dateien (HTTP 423) ab v0.1.6
 
 Gesperrte Dateien werden innerhalb des bereits geplanten Sync-Journals
@@ -130,7 +182,6 @@ Siehe [Migrationsanleitung](README.md#optional-one-time-orphan-id-migration).
 Die Bridge erweitert den offiziellen OpenTodo-CLI-Code (AGPL-3.0).
 Der Fork bleibt die technische Build- und Upstream-Integrationsbasis.
 Die Server- und Android-Versionen bleiben offiziell. GitHub Actions bauen
-Bridge-Images, prüfen Kompatibilität und bereiten neue Upstream-Versionen in
-Integrationsbranches vor. Keine automatische produktive Bereitstellung.
+Bridge-Images und prüfen täglich die Kompatibilität zum aktuellen offiziellen Release. Integrationsbranches werden nur bei manuell angeforderter Quellcode-Integration vorbereitet. Keine automatische produktive Bereitstellung.
 
 [Englische Referenz mit allen Details](README.md) · [Lizenz](../../LICENSE)

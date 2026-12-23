@@ -5,6 +5,7 @@
   "type": "object",
   "required": ["written", "created", "updated", "trashed", "conflicts", "warnings", "cursor", "events"],
   "properties": {
+    "compatibility": {"type": "integer", "description": "1 for an empty-operation API compatibility check, not a sync"},
     "written": {"type": "integer", "description": "project files and task notes written"},
     "created": {"type": "integer", "description": "tasks created from new lines and new task notes"},
     "updated": {"type": "integer", "description": "tasks changed, completed or reopened from the files"},
