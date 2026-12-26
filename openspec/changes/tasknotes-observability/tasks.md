@@ -1,0 +1,3 @@
+- [x] Add archive guard and regression tests (go test ./internal/vault).
+- [x] Add structured reporting and notification filters (go test ./internal/cli; sh deploy/tasknotes-bridge/test-health.sh).
+- [x] Document configuration and build 0.1.9.

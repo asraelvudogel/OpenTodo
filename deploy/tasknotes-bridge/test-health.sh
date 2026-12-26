@@ -8,7 +8,8 @@ mkdir -p "$tmp/data/bridge/.opentodo" "$tmp/bin" "$tmp/image"
 sed -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/usr/local/share/tasknotes-bridge@$tmp/image@g" "$here/compatibility.sh" > "$tmp/compat"
 sed -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/compatibility.sh@$tmp/compat@g" "$here/healthcheck.sh" > "$tmp/health"
 sed -e "s@/data/bridge@$tmp/data/bridge@g" "$here/gotify.sh" > "$tmp/gotify"
-sed -e "s@/gotify.sh@$tmp/gotify@g" -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/data/sync.lock@$tmp/data/sync.lock@g" -e "s@/compatibility.sh@$tmp/compat@g" \
+cp "$here/observability.sh" "$tmp/observability"
+sed -e "s@/observability.sh@$tmp/observability@g" -e "s@/gotify.sh@$tmp/gotify@g" -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/data/sync.lock@$tmp/data/sync.lock@g" -e "s@/compatibility.sh@$tmp/compat@g" \
   -e 's/while :; do/for cycle in 1; do/' -e '/sleep "\$interval" \& wait \$!/d' "$here/entrypoint.sh" > "$tmp/entry"
 cat > "$tmp/bin/curl" <<'MOCK'
 #!/bin/sh
@@ -34,6 +35,7 @@ case "$*" in
     echo '{"compatibility":1,"written":0,"created":0,"updated":0,"trashed":0,"conflicts":0}';;
   *) echo sync >> "$CALLS"
     case "${TEST_SYNC:-ok}" in
+      archive) echo '{"tasks":20,"written":5,"created":0,"updated":0,"trashed":5,"conflicts":0,"warnings":[],"cursor":3,"bridge":{"active":15,"archived":5,"removed":0,"archive_warning":true,"changes":[{"kind":"archived","direction":"TaskNotes → OpenTodo","title":"Archive title","fields":["deleted_at"]}]}}';;
       degraded) echo '{"tasks":2,"written":1,"created":0,"updated":0,"trashed":0,"conflicts":0,"quarantined":1,"warnings":["TaskNote quarantined: \"private filename.md\" (missing YAML)"],"cursor":2}';;
       transient) echo 'ot: connection reset by peer' >&2; exit 1;;
       locked) echo 'ot: WebDAV file-locked: 1 mutation(s) pending; journal retained' >&2; exit 1;;
@@ -191,3 +193,13 @@ entry; [ "$(push_count)" = 6 ]
 unset TEST_SYNC
 entry; check; [ "$(push_count)" = 7 ]
 echo "Gotify incident, recovery, deduplication and failure isolation regressions passed"
+
+export TEST_SYNC=archive GOTIFY_LOG_LEVEL=WARNING GOTIFY_INCLUDE_TASK_TITLES=true
+entry; [ "$(push_count)" = 8 ]
+tail -1 "$PUSHES" | jq -e '.priority==5 and (.message|contains("Archive title"))' >/dev/null
+export GOTIFY_INCLUDE_TASK_TITLES=false
+entry; ! tail -1 "$PUSHES" | grep -q 'Archive title'
+unset TEST_SYNC
+export GOTIFY_LOG_LEVEL=DEBUG GOTIFY_NOTIFY_UNCHANGED=true
+entry; tail -1 "$PUSHES" | jq -e '.priority==0 and (.message|contains("Tasks: 1"))' >/dev/null
+echo "Archive warning, title opt-in and DEBUG no-change tests passed"

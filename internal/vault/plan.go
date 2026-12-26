@@ -177,6 +177,13 @@ func conflictName(p string) string { return strings.TrimSuffix(p, ".md") + ".con
 func (e *engine) plan(dry bool) error {
 	if e.o.TaskNotesOnly {
 		e.rep.Tasks = len(e.st.TaskNotes.Notes)
+		if e.rep.Bridge != nil {
+			for id, p := range e.st.TaskNotes.Notes {
+				if !e.st.TaskNotes.Archived[id] && !archivePath(p) && e.app.Get("task", id).Live() {
+					e.rep.Bridge.Active++
+				}
+			}
+		}
 		if dry {
 			for p := range e.conf {
 				e.rep.Files = append(e.rep.Files, p)

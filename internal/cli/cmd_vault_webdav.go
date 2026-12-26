@@ -71,6 +71,23 @@ func vaultWebDAV(a *App, ctx context.Context, g *globalFlags, args []string) err
 		}
 		password = strings.TrimRight(string(b), "\r\n")
 	}
+	policy := &vault.ArchivePolicy{WarnCount: 10, WarnPercent: 20, MaxCount: 100, MaxPercent: 80}
+	for _, item := range []struct {
+		key   string
+		value *int
+	}{{"ARCHIVE_WARN_COUNT", &policy.WarnCount}, {"ARCHIVE_WARN_PERCENT", &policy.WarnPercent}, {"ARCHIVE_MAX_COUNT", &policy.MaxCount}, {"ARCHIVE_MAX_PERCENT", &policy.MaxPercent}} {
+		if raw := a.Getenv(item.key); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil {
+				return usageErr("invalid %s", item.key)
+			}
+			*item.value = n
+		}
+	}
+	if err := policy.Validate(); err != nil {
+		return usageErr("%s", err.Error())
+	}
+	s.opts.ArchivePolicy = policy
 	s.opts.MaxDeletes = *limit
 	s.opts.TaskNotesImportOrphans = envTrue(a.Getenv("TASKNOTES_IMPORT_ORPHANS"))
 	s.opts.ObsidianVaultName = a.Getenv("OBSIDIAN_VAULT_NAME")

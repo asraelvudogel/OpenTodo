@@ -5,6 +5,10 @@
   "type": "object",
   "required": ["written", "created", "updated", "trashed", "conflicts", "warnings", "cursor", "events"],
   "properties": {
+    "bridge": {"type": "object", "description": "WebDAV-only structured sync diagnostics", "properties": {
+      "active": {"type":"integer"}, "archived":{"type":"integer"}, "removed":{"type":"integer"}, "archive_warning":{"type":"boolean"},
+      "changes":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string"},"direction":{"type":"string"},"title":{"type":"string"},"fields":{"type":"array","items":{"type":"string"}}}}}
+    }},
     "compatibility": {"type": "integer", "description": "1 for an empty-operation API compatibility check, not a sync"},
     "quarantined": {"type": "integer", "description": "tracked TaskNotes held without mutation due to invalid identity"},
     "written": {"type": "integer", "description": "project files and task notes written"},
@@ -34,7 +38,7 @@
         "type": "object",
         "required": ["kind", "text"],
         "properties": {
-          "kind": {"type": "string", "enum": ["written", "restored", "removed", "created", "updated", "completed", "reopened", "trashed", "conflict", "project", "section", "label", "notes", "moved", "archived", "unarchived", "time", "skipped"]},
+          "kind": {"type": "string", "enum": ["written", "restored", "removed", "created", "updated", "completed", "reopened", "trashed", "conflict", "project", "section", "label", "notes", "moved", "archived", "archive-move", "unarchived", "time", "skipped"]},
           "file": {"type": "string"},
           "task": {"type": "string"},
           "text": {"type": "string"}

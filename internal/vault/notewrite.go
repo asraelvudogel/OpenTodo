@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -82,6 +83,36 @@ func (e *engine) planNotes(dry bool) error {
 			n = &noteFile{path: p, f: f}
 		}
 		text, ok := e.noteText(m, v, n, id)
+		if ok && e.rep.Bridge != nil {
+			fields := []string{}
+			if had {
+				before, after := n.f, ParseFront(text)
+				// Report changed property names, including removals and list edits.
+				keys := map[string]bool{}
+				for key := range before.index {
+					keys[key] = true
+				}
+				for key := range after.index {
+					keys[key] = true
+				}
+				for _, key := range sortedKeys(keys) {
+					if key == keyID || key == ns.set.key("dateModified") {
+						continue
+					}
+					if !reflect.DeepEqual(before.get(key), after.get(key)) {
+						fields = append(fields, key)
+					}
+				}
+				if before.Body != after.Body {
+					fields = append(fields, "description")
+				}
+			}
+			kind := "updated"
+			if !had {
+				kind = "created"
+			}
+			e.bridgeChange(kind, "OpenTodo → TaskNotes", v.text("task", id, "title"), fields)
+		}
 		if !ok {
 			tn.Hashes[p] = hashOf(n.raw)
 			continue

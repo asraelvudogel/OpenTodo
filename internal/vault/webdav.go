@@ -466,6 +466,7 @@ type davJournal struct {
 	State      []byte
 	Mutations  []davMutation
 	Conflicts  []byte
+	Report     *Report `json:",omitempty"`
 }
 type DAVOptions struct {
 	DAV                              DAV
@@ -621,6 +622,11 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 		if err = o.publish(ctx, j, b); err != nil {
 			return nil, err
 		}
+		// Report the finally published cycle, not a second unrelated snapshot.
+		// Old journals have no report; resume them with the original behavior.
+		if j.Report != nil {
+			return j.Report, nil
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -745,6 +751,11 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 		return nil, err
 	}
 	j := davJournal{Binding: o.binding(), State: state, ArchiveURL: archive}
+	if rep.Bridge != nil {
+		summary := *rep
+		summary.Events, summary.Planned, summary.Files = nil, nil, nil
+		j.Report = &summary
+	}
 	deletes := 0
 	for _, p := range sortedKeys(before) {
 		f := before[p]
@@ -795,7 +806,7 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 	}
 	deletes = 0
 	for _, m := range j.Mutations {
-		if m.After == nil || m.MoveTo != "" && archivePath(m.MoveTo) {
+		if m.After == nil || opts.ArchivePolicy == nil && m.MoveTo != "" && archivePath(m.MoveTo) {
 			deletes++
 		}
 	}

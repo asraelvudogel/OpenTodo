@@ -7,6 +7,8 @@ case "$interval" in ''|*[!0-9]*) echo "Invalid sync interval" >&2; exit 2;; esac
 mkdir -p /data/bridge
 . /compatibility.sh
 . /gotify.sh
+. /observability.sh
+observability_config || { echo "Invalid LOG_LEVEL or GOTIFY_LOG_LEVEL" >&2; exit 2; }
 exec 9>>/data/sync.lock
 if [ "$#" -gt 0 ]; then
   flock -n 9 || exit 1
@@ -20,7 +22,8 @@ trap 'exit 0' TERM INT
 status=/data/bridge/health.json
 out=$(mktemp)
 err=$(mktemp)
-trap 'rm -f "$out" "$err"' EXIT
+event=$(mktemp)
+trap 'rm -f "$out" "$err" "$event"' EXIT
 last=0
 last_real=0
 failures=0
@@ -56,11 +59,13 @@ while :; do
     continue
   fi
   sync_rc=1
+  report_ok=false
   if [ "$gate_ok" = true ]; then
     sync_rc=0
     ot --json vault webdav >"$out" 2>"$err" || sync_rc=$?
   fi
   if [ "$sync_rc" = 0 ] && jq -e 'type == "object" and ([.tasks,.created,.updated,.trashed,.written,.conflicts,.cursor] | all(type=="number" and .>=0 and floor==.)) and ((.quarantined // 0)|type=="number" and .>=0 and floor==.) and has("warnings") and (.warnings==null or ((.warnings|type)=="array" and all(.warnings[]; type=="string")))' "$out" >/dev/null; then
+    report_ok=true
     last=$(date +%s)
     [ "$mode" != sync ] || last_real=$last
     failures=0
@@ -72,11 +77,10 @@ while :; do
       digest=$(jq -c '[(.warnings // [])[] | select(startswith("TaskNote quarantined:"))] | sort' "$out" | sha256sum)
       digest=${digest%% *}
       if [ "$digest" != "$previous_digest" ]; then
-        jq -r '(.warnings // [])[] | select(startswith("TaskNote quarantined:"))' "$out" >&2
+        printf "Bridge: %s tracked TaskNote(s) quarantined; state retained.\n" "$quarantined" >&2
       fi
     fi
     [ "$conflicts" -eq 0 ] || reason=conflict
-    jq -r '"TaskNotes: \(.tasks) tasks; \(.created) created, \(.updated) updated, \(.trashed) trashed, \(.written) writes, \(.conflicts) conflicts, \(.warnings|length) warnings; \(.quarantined // 0) quarantined; cursor \(.cursor)"' "$out"
   else
     failures=$((failures+1))
     reason=temporary-failure
@@ -102,7 +106,6 @@ while :; do
     # same error otherwise. State and retry behaviour are unchanged.
     digest=$(sha256sum "$err"); digest=${digest%% *}
     if [ "$reason" != "$previous_reason" ] || [ "$digest" != "$previous_digest" ] || [ "$((failures % 12))" -eq 0 ]; then
-      cat "$err" >&2
       if [ "$reason" = file-locked ]; then
         echo "Bridge sync deferred (file-locked); state retained. Pending mutations retry when due." >&2
       else
@@ -135,6 +138,11 @@ while :; do
   flock -u 9
   # Notification bookkeeping is deliberately outside the sync lock. It must
   # never fail an otherwise completed cycle or alter compatibility approval.
-  gotify_update || echo "Bridge Gotify: configuration or notification state unavailable (sync unaffected)" >&2
+  if cycle_event; then
+    log_cycle || echo "Bridge: cycle log unavailable" >&2
+    gt_sent=false
+    gotify_update || echo "Bridge Gotify: configuration or notification state unavailable (sync unaffected)" >&2
+    gotify_cycle_summary || echo "Bridge Gotify: cycle notification failed (sync unaffected)" >&2
+  else echo "Bridge: structured cycle report unavailable (sync unaffected)" >&2; fi
   sleep "$interval" & wait $!
 done

@@ -105,7 +105,7 @@ automatisch weiter.
 
 - Bridge stoppen, vollständigen bisherigen /data-Ordner sichern. Auch
   OpenTodo und Nextcloud regelmäßig sichern.
-- BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.8
+- BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.9
   ändern, sobald Release-CI und Veröffentlichung erfolgreich waren.
 - SSD-Mount, PUID/PGID, Token und WebDAV-Konfiguration beibehalten.
 - Im Bridge-Service die bisherige feste Serverversion entfernen:
@@ -229,7 +229,38 @@ URLs oder Zugangsdaten. Details stehen in den lokalen Logs.
 Ein gestoppter Container kann keine Nachricht mehr senden.
 
 Vor dem Update die Bridge stoppen und den vollständigen Datenordner
-sichern. BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.8
+sichern. BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.9
 ändern, sobald Release-CI das Image erfolgreich veröffentlicht hat.
 Die bestehende OpenTodo-Installation und alle übrigen Einstellungen
 beibehalten. Keine State- oder Journal-Dateien löschen.
+
+## 0.1.9 — Archivierung und Sync-Diagnose
+
+`TASKNOTES_MAX_DELETES` bleibt die strenge Obergrenze für nicht bestätigte
+Verschwindevorgänge und echte Dateilöschungen (Compose-Standard 0).
+Nur bestätigte, verknüpfte Archivierungen im konfigurierten Archiv erhalten
+die separate Grenze: `ARCHIVE_MAX_COUNT=100`, `ARCHIVE_MAX_PERCENT=80`.
+Ein Überschreiten einer Grenze blockiert; `ARCHIVE_WARN_COUNT=10` oder
+`ARCHIVE_WARN_PERCENT=20` meldet, blockiert aber nicht. Prozentgrenzen gelten
+ab zehn zuvor bekannten aktiven Aufgaben. ETags, Archivkonflikte, Quarantäne,
+Kompatibilitätsprüfung und Journal bleiben aktiv. Eine vollständig unerklärte
+Entleerung eines zuvor mit mindestens zwei Aufgaben gefüllten Bestands blockiert.
+
+Docker: `LOG_LEVEL=INFO`; Gotify: `GOTIFY_LOG_LEVEL=WARNING`.
+Beide: ERROR, WARNING, INFO, DEBUG, TRACE. Für Entwicklung z. B.:
+
+```env
+GOTIFY_LOG_LEVEL=DEBUG
+GOTIFY_NOTIFY_UNCHANGED=true
+GOTIFY_INCLUDE_TASK_TITLES=true
+GOTIFY_INCLUDE_FIELD_CHANGES=true
+LOG_LEVEL=DEBUG
+```
+
+Titel und geänderte Feldnamen sind optional; die Werte und vollständigen
+Aufgabenbeschreibungen werden nicht übertragen. TRACE enthält Cursor, Dauer,
+Pending-/Lock-Status und Kompatibilität, keine HTTP-Header. Gotify bleibt bei
+Fehlern der Benachrichtigung vom Sync unabhängig; Incident-/Recovery-Meldungen
+behalten ihre persistente Wiederholungsbremse. Regelmäßige DEBUG-Nachrichten
+mit Priorität 0 können sehr zahlreich werden. Dry-Run-Nachrichten sind als
+solche gekennzeichnet.

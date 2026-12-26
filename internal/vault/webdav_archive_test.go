@@ -146,12 +146,17 @@ func TestBridgeArchiveLifecycle(t *testing.T) {
 	if _, err := SyncDAV(context.Background(), o); err == nil {
 		t.Fatal("deletion guard failed")
 	}
-	o.Sync.MaxDeletes = 1
+	// Strict deletion cap remains 0; a real linked MOVE now uses the
+	// independent archive cap instead.
+	o.Sync.ArchivePolicy = &ArchivePolicy{WarnCount: 1, WarnPercent: 20, MaxCount: 10, MaxPercent: 80}
 	d.failAfterMove = true
 	if _, err := SyncDAV(context.Background(), o); err == nil {
 		t.Fatal("expected interrupted MOVE")
 	}
-	run()
+	recovered, err := SyncDAV(context.Background(), o)
+	if err != nil || recovered.Bridge == nil || recovered.Bridge.Archived != 1 || !recovered.Bridge.ArchiveWarning || len(recovered.Bridge.Changes) == 0 || recovered.Bridge.Changes[0].Title != "Test" {
+		t.Fatalf("recovered archive report missing: %+v %v", recovered, err)
+	}
 	if d.moves != 1 || !DefaultTNSettings().archived(ParseFront(string(d.archive.files["Test.md"].Data))) {
 		t.Fatalf("archive MOVE/tag/recovery failed: %+v", d.archive.files)
 	}

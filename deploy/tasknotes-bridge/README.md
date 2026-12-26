@@ -1,4 +1,4 @@
-# OpenTodo TaskNotes Bridge — v0.1.8 (experimental)
+# OpenTodo TaskNotes Bridge — v0.1.9 (experimental)
 
 AGPL-3.0; based on OpenTodo upstream. The server and mobile app remain unchanged.
 This is a pre-release: use a disposable Vault and test account first.
@@ -262,7 +262,7 @@ does not consume the cap. Retain the local deletion backup and conflict files.
 Use **dockhand-compose.yml**, not the developer docker-compose.yml. Copy its
 raw contents from the fork into Dockhand's Compose editor. Set variables in
 the stack's environment UI using .env.example as reference; do not commit
-secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.8`
+secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.9`
 (only available after the GitHub Actions publisher succeeds; private packages
 require registry credentials configured in Dockhand). OpenTodo defaults to
 the official image `ghcr.io/opentodoapp/opentodo:1.25.2`, internal port 8080,
@@ -304,7 +304,7 @@ Set the numeric Linux user and group in Dockhand's stack environment:
 ```dotenv
 PUID=1000
 PGID=1000
-BRIDGE_IMAGE=ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.8
+BRIDGE_IMAGE=ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.9
 ```
 
 The defaults are 1000:1000. Use the actual numeric UID/GID of your intended
@@ -644,3 +644,22 @@ Upgrade: stop the bridge, back up the entire persistent data directory and
 use image 0.1.8 only after CI publishes it. Keep the same UID/GID, mount,
 settings and tokens. Do not remove pending.json or reset state to clear an
 incident. No server update is required.
+
+## 0.1.9 — Archive safety and observability
+
+The strict `TASKNOTES_MAX_DELETES` cap still applies to unexplained file loss
+and physical deletion. Explicit, linked archive transitions have separate
+`ARCHIVE_MAX_COUNT=100`, `ARCHIVE_MAX_PERCENT=80` caps and warning
+thresholds `ARCHIVE_WARN_COUNT=10`, `ARCHIVE_WARN_PERCENT=20`. Percentage
+thresholds apply to a previous population of at least ten active tasks.
+Caps block when exceeded, warnings notify at the threshold. Existing
+ETag, quarantine, binding and journal protection remains.
+
+Set `LOG_LEVEL` and `GOTIFY_LOG_LEVEL` independently to ERROR, WARNING, INFO,
+DEBUG or TRACE. INFO reports changed cycles, WARNING reports warnings and
+archive batches; DEBUG plus `GOTIFY_NOTIFY_UNCHANGED=true` also reports idle
+cycles. Titles/field names require `GOTIFY_INCLUDE_TASK_TITLES` /
+`GOTIFY_INCLUDE_FIELD_CHANGES` (or corresponding LOG_ options).
+TRACE adds cursor, duration, pending/locked and compatibility info, never
+raw HTTP headers or descriptions. Values of changed fields are intentionally
+not forwarded. Incident deduplication and recovery are preserved.

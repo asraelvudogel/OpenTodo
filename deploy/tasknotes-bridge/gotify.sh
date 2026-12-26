@@ -41,8 +41,12 @@ gotify_update() {
     gt_last=$(jq -r '.last' "$gt_path") || return 1
     gt_retry=$(jq -r '.retry' "$gt_path") || return 1
   fi
+  gt_sent=false
   gt_incident=$reason
   if [ "$reason" = ok ] && [ "$compat_state" = warning ]; then gt_incident=compatibility-warning; fi
+  gt_severity=ERROR
+  case "$gt_incident" in degraded|conflict|compatibility-warning) gt_severity=WARNING;; ok) gt_severity=ERROR;; esac
+  enabled_level "$gt_severity" "$GOTIFY_LOG_LEVEL" || return 0
   # A single transient network failure need not wake the operator. Once an
   # incident has been reported, only an actually healthy cycle clears it.
   if [ "$gt_incident" = temporary-failure ] && [ "$failures" -lt "$gt_threshold" ]; then return 0; fi
@@ -58,6 +62,11 @@ gotify_update() {
     file-locked) gt_title="TaskNotes Bridge: WebDAV file locked"; gt_message="Pending journal retained; $locked locked, $pending pending mutation(s). Automatic retry is scheduled.";;
     *) gt_title="TaskNotes Bridge: $gt_incident"; gt_message="Bridge incident: $gt_incident (mode: $mode, consecutive failures: $failures, conflicts: $conflicts). See bridge logs and health.json.";;
   esac
+  gt_sent=true
+  if [ "$report_ok" = true ] && [ "$gt_incident" != ok ] && truthy "${GOTIFY_INCLUDE_TASK_TITLES:-false}"; then
+    gt_message="$gt_message
+$(event_message true false false)"
+  fi
   if gotify_send "$gt_title" "$gt_message" "$gt_priority"; then
     if [ "$gt_incident" = ok ]; then gt_active=; else gt_active=$gt_incident; fi
     gt_last=$gt_now; gt_retry=0

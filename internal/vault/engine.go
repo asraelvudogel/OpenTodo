@@ -40,9 +40,10 @@ type Options struct {
 	// TaskNotesHolds is populated by the complete DAV inventory only.
 	TaskNotesHolds map[string]string
 	// MaxDeletes caps destructive actions per run in TaskNotes-only mode.
-	MaxDeletes int
-	Dir        string
-	Transport  Transport
+	MaxDeletes    int
+	ArchivePolicy *ArchivePolicy
+	Dir           string
+	Transport     Transport
 	// Crypter opens and seals content values; nil for an account without
 	// end-to-end encryption.
 	Crypter Crypter
@@ -83,15 +84,16 @@ type Event struct {
 
 // Report is what a sync did (spec "Vault commands, output and scope").
 type Report struct {
-	Written     int      `json:"written"`
-	Created     int      `json:"created"`
-	Updated     int      `json:"updated"`
-	Trashed     int      `json:"trashed"`
-	Conflicts   int      `json:"conflicts"`
-	Warnings    []string `json:"warnings"`
-	Quarantined int      `json:"quarantined,omitempty"`
-	Cursor      int64    `json:"cursor"`
-	Events      []Event  `json:"events"`
+	Bridge      *BridgeReport `json:"bridge,omitempty"`
+	Written     int           `json:"written"`
+	Created     int           `json:"created"`
+	Updated     int           `json:"updated"`
+	Trashed     int           `json:"trashed"`
+	Conflicts   int           `json:"conflicts"`
+	Warnings    []string      `json:"warnings"`
+	Quarantined int           `json:"quarantined,omitempty"`
+	Cursor      int64         `json:"cursor"`
+	Events      []Event       `json:"events"`
 	// Projects and Tasks count what the vault holds after the sync.
 	Projects int `json:"projects"`
 	Tasks    int `json:"tasks"`
@@ -113,13 +115,14 @@ func (r *Report) warn(format string, args ...any) {
 
 // engine is one run of a sync.
 type engine struct {
-	o    Options
-	st   *State
-	t    Transport
-	clk  clock
-	rep  *Report
-	base Store // the last-synced account
-	app  Store // base plus what was pulled, then plus the vault's own ops
+	previousActive map[string]bool
+	o              Options
+	st             *State
+	t              Transport
+	clk            clock
+	rep            *Report
+	base           Store // the last-synced account
+	app            Store // base plus what was pulled, then plus the vault's own ops
 	// startCursor is the cursor the run began with; ids of new entities are
 	// derived from it so a retried run makes the same ids.
 	startCursor int64
@@ -221,6 +224,15 @@ func Sync(ctx context.Context, o Options) (*Report, error) {
 		bodies: map[string]map[string]map[string]any{}, fresh: map[string]bool{}, retouch: map[string]bool{},
 		raced: map[string]bool{}, racedTasks: map[string]bool{}, freshLines: map[string]map[string]string{}, tsAt: map[string]int64{}}
 	e.clk = clock{st: st, now: o.Now}
+	if o.TaskNotesOnly && o.ArchivePolicy != nil {
+		e.previousActive = map[string]bool{}
+		for id, p := range st.TaskNotes.Notes {
+			if !st.TaskNotes.Archived[id] && !archivePath(p) {
+				e.previousActive[id] = true
+			}
+		}
+		e.rep.Bridge = &BridgeReport{}
+	}
 	if err := e.loadNotes(); err != nil {
 		return nil, err
 	}
@@ -264,6 +276,7 @@ func Sync(ctx context.Context, o Options) (*Report, error) {
 			return nil, err
 		}
 	}
+	e.bridgeOutgoing()
 	// Optimistic: the vault's ops applied locally to check the task limit.
 	trial := e.app.Clone()
 	for _, op := range e.ops {

@@ -6118,6 +6118,47 @@
         "events"
       ],
       "properties": {
+        "bridge": {
+          "type": "object",
+          "description": "WebDAV-only structured sync diagnostics",
+          "properties": {
+            "active": {
+              "type": "integer"
+            },
+            "archived": {
+              "type": "integer"
+            },
+            "removed": {
+              "type": "integer"
+            },
+            "archive_warning": {
+              "type": "boolean"
+            },
+            "changes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "direction": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "fields": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "compatibility": {
           "type": "integer",
           "description": "1 for an empty-operation API compatibility check, not a sync"
@@ -6220,6 +6261,7 @@
                   "notes",
                   "moved",
                   "archived",
+                  "archive-move",
                   "unarchived",
                   "time",
                   "skipped"

@@ -145,6 +145,9 @@ func (e *engine) planArchiveNote(id, p string, dry bool) (bool, error) {
 		b = n.raw
 	}
 	if dest != p || string(b) != string(n.raw) {
+		if !archived && archivePath(p) {
+			e.bridgeChange("restored", "OpenTodo → TaskNotes", e.bridgeTaskTitle(id), nil)
+		}
 		e.rep.event("archive-move", e.notePath(dest), id, "archive lifecycle: %s → %s", p, dest)
 		e.rep.Files = append(e.rep.Files, e.notePath(dest))
 		if !dry {

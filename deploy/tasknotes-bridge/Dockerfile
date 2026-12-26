@@ -6,7 +6,7 @@ RUN go mod download
 COPY cmd/ot/ cmd/ot/
 COPY internal/ internal/
 COPY skills/ skills/
-ARG BRIDGE_VERSION=0.1.8
+ARG BRIDGE_VERSION=0.1.9
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=tasknotes-bridge-v${BRIDGE_VERSION}" -o /ot ./cmd/ot
 
 FROM alpine:3.24
@@ -17,6 +17,7 @@ COPY deploy/tasknotes-bridge/entrypoint.sh /entrypoint.sh
 COPY deploy/tasknotes-bridge/healthcheck.sh /healthcheck.sh
 COPY deploy/tasknotes-bridge/compatibility.sh /compatibility.sh
 COPY deploy/tasknotes-bridge/gotify.sh /gotify.sh
+COPY deploy/tasknotes-bridge/observability.sh /observability.sh
 COPY deploy/tasknotes-bridge/UPSTREAM_VERSION /usr/local/share/tasknotes-bridge/upstream-version
 RUN sha256sum /usr/local/bin/ot | cut -d ' ' -f 1 > /usr/local/share/tasknotes-bridge/ot.sha256
 RUN chmod 755 /bootstrap.sh /entrypoint.sh /healthcheck.sh

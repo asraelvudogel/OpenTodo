@@ -89,6 +89,9 @@ func (e *engine) seedMissingTaskNotes() {
 }
 
 func (e *engine) guardTaskNotesDeletes() error {
+	if e.o.ArchivePolicy != nil {
+		return e.guardBridgeArchives()
+	}
 	n := 0
 	for _, op := range e.ops {
 		if op.Entity == "task" && op.Field == "deleted_at" && string(op.Value) != "null" {
