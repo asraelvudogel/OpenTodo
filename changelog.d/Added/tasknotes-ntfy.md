@@ -1,0 +1,1 @@
+TaskNotes Bridge 0.2.1: optional ntfy notifications, with independent log levels, privacy filters, incident deduplication, recovery alerts, token-file authentication and administration connection tests. Existing Gotify configurations remain compatible.

@@ -8,14 +8,25 @@ mkdir -p "$tmp/data/bridge/.opentodo" "$tmp/bin" "$tmp/image"
 sed -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/usr/local/share/tasknotes-bridge@$tmp/image@g" "$here/compatibility.sh" > "$tmp/compat"
 sed -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/compatibility.sh@$tmp/compat@g" "$here/healthcheck.sh" > "$tmp/health"
 sed -e "s@/data/bridge@$tmp/data/bridge@g" "$here/gotify.sh" > "$tmp/gotify"
+sed -e "s@/data/bridge@$tmp/data/bridge@g" "$here/notifications.sh" > "$tmp/notifications"
 cp "$here/observability.sh" "$tmp/observability"
 sed -e "s@/data/bridge@$tmp/data/bridge@g" "$here/admin.sh" > "$tmp/admin"
 printf "\nadmin_wait() { :; }\n" >> "$tmp/admin"
-sed -e "s@/admin.sh@$tmp/admin@g" -e "s@/observability.sh@$tmp/observability@g" -e "s@/gotify.sh@$tmp/gotify@g" -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/data/sync.lock@$tmp/data/sync.lock@g" -e "s@/compatibility.sh@$tmp/compat@g" \
+sed -e "s@/admin.sh@$tmp/admin@g" -e "s@/observability.sh@$tmp/observability@g" -e "s@/gotify.sh@$tmp/gotify@g" -e "s@/notifications.sh@$tmp/notifications@g" -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/data/sync.lock@$tmp/data/sync.lock@g" -e "s@/compatibility.sh@$tmp/compat@g" \
   -e 's/while :; do/for cycle in 1; do/' -e '/admin_wait "\$interval"/d' "$here/entrypoint.sh" > "$tmp/entry"
 cat > "$tmp/bin/curl" <<'MOCK'
 #!/bin/sh
 case "$*" in
+  *https://ntfy.fixture/*)
+    [ "$(cat)" = "${TEST_NTFY_HEADER:-}" ] || exit 1
+    # Assert tokens never travel in argv or payload; expect the root JSON URL.
+    case "$*" in *fixture-ntfy-token*|*wrong-token*) exit 1;; esac
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = --data-binary ]; then shift; printf '%s\n' "$1" >> "$NTFY_PUSHES"; fi
+      if [ "$#" = 1 ]; then [ "$1" = "https://ntfy.fixture/" ] || exit 1; fi
+      shift
+    done
+    printf '%s' "${TEST_NTFY_CODE:-200}";;
   */message*) 
     [ "$(cat)" = "X-Gotify-Key: fixture-app-token" ] || exit 1
     while [ "$#" -gt 0 ]; do
@@ -52,7 +63,8 @@ chmod +x "$tmp/bin/"*
 export PATH="$tmp/bin:$PATH" OPENTODO_URL=http://fixture OPENTODO_TOKEN=test WEBDAV_TASKS_URL=https://fixture/tasks WEBDAV_USERNAME=test WEBDAV_PASSWORD=test OPENTODO_EXPECTED_VERSION= OT_COMPATIBILITY_MODE=auto
 export TASKNOTES_DRY_RUN=false
 export PUSHES="$tmp/pushes"
-touch "$PUSHES"
+export NTFY_PUSHES="$tmp/ntfy-pushes"
+touch "$PUSHES" "$NTFY_PUSHES"
 export CALLS="$tmp/calls" SCHEMA="$here/../../internal/cli/testdata/schema.golden.json"
 touch "$CALLS"
 sha256sum "$tmp/bin/ot" | cut -d ' ' -f1 > "$tmp/image/ot.sha256"
@@ -248,3 +260,69 @@ entry
 tail -1 "$PUSHES" | jq -e '(.message|contains("priority: 2 → 1")) and (.message|contains("Archive title")|not)' >/dev/null
 jq -e '.changes[0]|has("details")|not' "$tmp/data/bridge/last-cycle.json" >/dev/null
 echo "Bounded before/after details and independent sink privacy passed"
+
+# ntfy-only, with persistent deduplication and recovery. No push by default.
+ntfy_count(){ wc -l < "$NTFY_PUSHES" | tr -d ' '; }
+[ "$(ntfy_count)" = 0 ]
+export GOTIFY_URL= NTFY_URL=https://ntfy.fixture NTFY_TOPIC=bridge-private NTFY_REMINDER_SECONDS=0
+export NTFY_TOKEN=wrong-token NTFY_TOKEN_FILE="$tmp/ntfy-token" TEST_NTFY_HEADER='Authorization: Bearer fixture-ntfy-token'
+printf '%s\n' fixture-ntfy-token > "$NTFY_TOKEN_FILE"
+export NTFY_LOG_LEVEL=WARNING TEST_SYNC=degraded
+gotify_before=$(push_count)
+entry; [ "$(ntfy_count)" = 1 ]; [ "$(push_count)" = "$gotify_before" ]
+tail -1 "$NTFY_PUSHES" | jq -e '.topic=="bridge-private" and .priority==4 and (.message|contains("private filename")|not)' >/dev/null
+entry; [ "$(ntfy_count)" = 1 ]
+unset TEST_SYNC
+entry; check; [ "$(ntfy_count)" = 2 ]
+tail -1 "$NTFY_PUSHES" | jq -e '.priority==2 and (.title|contains("recovered"))' >/dev/null
+# Count threshold, critical priority and reminders independent from Gotify.
+export NTFY_ERROR_AFTER=2 TEST_SYNC=transient
+entry; [ "$(ntfy_count)" = 2 ]
+entry; [ "$(ntfy_count)" = 3 ]
+tail -1 "$NTFY_PUSHES" | jq -e '.priority==5' >/dev/null
+unset TEST_SYNC
+entry; check; [ "$(ntfy_count)" = 4 ]
+# Both transports enabled; a failed ntfy delivery cannot suppress Gotify.
+export GOTIFY_URL=https://gotify.fixture GOTIFY_LOG_LEVEL=WARNING TEST_SYNC=degraded TEST_NTFY_CODE=503
+entry; assert_reason degraded; [ "$(ntfy_count)" = 5 ]; [ "$(push_count)" = "$((gotify_before+1))" ]
+jq -e '.active=="" and .retry>0' "$tmp/data/bridge/ntfy.json" >/dev/null
+jq -e '.active=="degraded"' "$tmp/data/bridge/gotify.json" >/dev/null
+entry; [ "$(ntfy_count)" = 5 ]; [ "$(push_count)" = "$((gotify_before+1))" ]
+jq '.retry=0' "$tmp/data/bridge/ntfy.json" > "$tmp/alert.tmp"; mv "$tmp/alert.tmp" "$tmp/data/bridge/ntfy.json"
+unset TEST_NTFY_CODE
+entry; [ "$(ntfy_count)" = 6 ]
+unset TEST_SYNC
+entry; check; [ "$(ntfy_count)" = 7 ]
+# Independent privacy and quiet summary controls; include fields only when opted in.
+export NTFY_LOG_LEVEL=DEBUG NTFY_NOTIFY_UNCHANGED=true NTFY_INCLUDE_TASK_TITLES=true NTFY_INCLUDE_FIELD_CHANGES=true TEST_SYNC=archive
+entry
+tail -1 "$NTFY_PUSHES" | jq -e '.priority==4 and (.message|contains("Archive title")) and (.message|contains("priority: 2 → 1"))' >/dev/null
+export NTFY_INCLUDE_TASK_TITLES=false NTFY_INCLUDE_FIELD_CHANGES=false
+entry
+tail -1 "$NTFY_PUSHES" | jq -e '(.message|contains("Archive title")|not) and (.message|contains("priority: 2 → 1")|not)' >/dev/null
+unset TEST_SYNC
+entry; tail -1 "$NTFY_PUSHES" | jq -e '.priority==1 and (.message|contains("Tasks: 1"))' >/dev/null
+# Test command runs without syncing and sends to both configured providers.
+before=$(count sync); echo '{"action":"test"}' > "$tmp/data/bridge/admin-request.json"
+entry; [ "$(count sync)" = "$before" ]
+jq -e '.gotify=="ok" and .ntfy=="ok"' "$tmp/data/bridge/admin-test.json" >/dev/null
+# No secrets in persisted incident state or test results; target/topic change resets dedup.
+! grep -q 'fixture-ntfy-token\|bridge-private\|wrong-token' "$tmp/data/bridge/ntfy.json" "$tmp/data/bridge/admin-test.json"
+export GOTIFY_URL= NTFY_LOG_LEVEL=WARNING TEST_SYNC=degraded
+entry; n=$(ntfy_count); entry; [ "$(ntfy_count)" = "$n" ]
+export NTFY_TOPIC=bridge-other
+entry; [ "$(ntfy_count)" = "$((n+1))" ]
+tail -1 "$NTFY_PUSHES" | jq -e '.topic=="bridge-other"' >/dev/null
+# Open topics: no credential header. Size cap preserves UTF-8 and clearly truncates.
+unset NTFY_TOKEN NTFY_TOKEN_FILE TEST_NTFY_HEADER
+. "$tmp/notifications"
+long=$(jq -nr '"🌱" * 2000')
+ntfy_send "Test" "$long" 0
+tail -1 "$NTFY_PUSHES" | jq -e '.priority==1 and (.message|utf8bytelength<=4096) and (.message|contains("truncated"))' >/dev/null
+n=$(ntfy_count)
+# Unsafe destination/topic or a configured but unreadable token file is rejected.
+if NTFY_TOPIC='bad/topic' ntfy_send Test Test 0; then exit 1; fi
+if NTFY_URL='https://ntfy.fixture/?token=oops' ntfy_send Test Test 0; then exit 1; fi
+if NTFY_TOKEN_FILE="$tmp/missing-token" ntfy_send Test Test 0; then exit 1; fi
+[ "$(ntfy_count)" = "$n" ]
+echo "ntfy transport, title/field opt-in, independent incident/recovery, retry, token file and connection tests passed"

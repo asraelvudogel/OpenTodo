@@ -2,7 +2,7 @@
 # The API only writes validated settings and request files. This loop is the
 # sole consumer; the original flock still protects every CLI invocation.
 admin_dir=/data/bridge
-admin_setting_names='SYNC_INTERVAL_SECONDS TASKNOTES_DRY_RUN TASKNOTES_MAX_DELETES ARCHIVE_WARN_COUNT ARCHIVE_WARN_PERCENT ARCHIVE_MAX_COUNT ARCHIVE_MAX_PERCENT LOG_LEVEL LOG_INCLUDE_TASK_TITLES LOG_INCLUDE_FIELD_CHANGES GOTIFY_LOG_LEVEL GOTIFY_NOTIFY_UNCHANGED GOTIFY_INCLUDE_TASK_TITLES GOTIFY_INCLUDE_FIELD_CHANGES GOTIFY_ERROR_AFTER GOTIFY_REMINDER_SECONDS HISTORY_RETENTION_DAYS HISTORY_INCLUDE_TASK_TITLES HISTORY_INCLUDE_FIELD_CHANGES'
+admin_setting_names='SYNC_INTERVAL_SECONDS TASKNOTES_DRY_RUN TASKNOTES_MAX_DELETES ARCHIVE_WARN_COUNT ARCHIVE_WARN_PERCENT ARCHIVE_MAX_COUNT ARCHIVE_MAX_PERCENT LOG_LEVEL LOG_INCLUDE_TASK_TITLES LOG_INCLUDE_FIELD_CHANGES GOTIFY_LOG_LEVEL GOTIFY_NOTIFY_UNCHANGED GOTIFY_INCLUDE_TASK_TITLES GOTIFY_INCLUDE_FIELD_CHANGES GOTIFY_ERROR_AFTER GOTIFY_REMINDER_SECONDS NTFY_LOG_LEVEL NTFY_NOTIFY_UNCHANGED NTFY_INCLUDE_TASK_TITLES NTFY_INCLUDE_FIELD_CHANGES NTFY_ERROR_AFTER NTFY_REMINDER_SECONDS HISTORY_RETENTION_DAYS HISTORY_INCLUDE_TASK_TITLES HISTORY_INCLUDE_FIELD_CHANGES'
 admin_init() {
   # Only these non-secret values are copied. ENV retains precedence.
   admin_fixed=$(jq -nc --arg keys "$admin_setting_names" 'env|with_entries(select(.value!="" and (.key as $k|($keys|split(" ")|index($k))!=null)))') || return 1
@@ -24,9 +24,9 @@ admin_default() {
     ARCHIVE_MAX_COUNT) echo 100;;
     ARCHIVE_MAX_PERCENT) echo 80;;
     LOG_LEVEL) echo INFO;;
-    GOTIFY_LOG_LEVEL) echo WARNING;;
-    GOTIFY_ERROR_AFTER) echo 3;;
-    GOTIFY_REMINDER_SECONDS) echo 3600;;
+    GOTIFY_LOG_LEVEL|NTFY_LOG_LEVEL) echo WARNING;;
+    GOTIFY_ERROR_AFTER|NTFY_ERROR_AFTER) echo 3;;
+    GOTIFY_REMINDER_SECONDS|NTFY_REMINDER_SECONDS) echo 3600;;
     *) echo false;;
   esac
 }
@@ -41,8 +41,8 @@ admin_read_settings() {
   while IFS="$(printf '\t')" read -r name value; do
     [ -n "$value" ] || value=$(admin_default "$name")
     case "$name" in
-      LOG_LEVEL|GOTIFY_LOG_LEVEL) value=$(printf %s "$value"|tr '[:lower:]' '[:upper:]'); level_number "$value" >/dev/null || return 1;;
-      *INCLUDE*|GOTIFY_NOTIFY_UNCHANGED|TASKNOTES_DRY_RUN)
+      LOG_LEVEL|GOTIFY_LOG_LEVEL|NTFY_LOG_LEVEL) value=$(printf %s "$value"|tr '[:lower:]' '[:upper:]'); level_number "$value" >/dev/null || return 1;;
+      *INCLUDE*|GOTIFY_NOTIFY_UNCHANGED|NTFY_NOTIFY_UNCHANGED|TASKNOTES_DRY_RUN)
         case "$(printf %s "$value"|tr '[:upper:]' '[:lower:]')" in true|yes|1|on) value=true;; false|no|0|off) value=false;; *) return 1;; esac;;
       *)
         case "$value" in ''|*[!0-9]*) return 1;; esac
@@ -53,8 +53,8 @@ admin_read_settings() {
           SYNC_INTERVAL_SECONDS) [ "$value" -ge 5 ] && [ "$value" -le 86400 ] || return 1;;
           HISTORY_RETENTION_DAYS) [ "$value" -ge 1 ] && [ "$value" -le 365 ] || return 1;;
           ARCHIVE_*_PERCENT) [ "$value" -le 100 ] || return 1;;
-          GOTIFY_ERROR_AFTER) [ "$value" -ge 1 ] && [ "$value" -le 999999 ] || return 1;;
-          GOTIFY_REMINDER_SECONDS) [ "$value" -le 8640000 ] || return 1;;
+          GOTIFY_ERROR_AFTER|NTFY_ERROR_AFTER) [ "$value" -ge 1 ] && [ "$value" -le 999999 ] || return 1;;
+          GOTIFY_REMINDER_SECONDS|NTFY_REMINDER_SECONDS) [ "$value" -le 8640000 ] || return 1;;
           *) [ "$value" -le 20000 ] || return 1;;
         esac;;
     esac
@@ -86,7 +86,7 @@ admin_running() {
 }
 admin_test() {
   # No mutation or compatibility approval is recorded here.
-  ot_result=failed dav_result=failed gotify_result=disabled
+  ot_result=failed dav_result=failed gotify_result=disabled ntfy_result=disabled
   if compat_identity && compat_strict && result=$(timeout 90 ot --json vault webdav --compatibility-check 2>/dev/null) &&
     printf %s "$result" | jq -e '.compatibility==1 and .created==0 and .updated==0 and .trashed==0' >/dev/null; then ot_result=ok; fi
   pass="${WEBDAV_PASSWORD:-}"
@@ -98,7 +98,11 @@ admin_test() {
     gotify_result=failed
     if gotify_send "TaskNotes Bridge: test" "Connection test requested in the administration interface." 0; then gotify_result=ok; fi
   fi
-  jq -nc --argjson time "$(date +%s)" --arg opentodo "$ot_result" --arg webdav "$dav_result" --arg gotify "$gotify_result" '{time:$time,opentodo:$opentodo,webdav:$webdav,gotify:$gotify}' > "$admin_dir/admin-test.tmp" &&
+  if [ -n "${NTFY_URL:-}" ]; then
+    ntfy_result=failed
+    if ntfy_send "TaskNotes Bridge: test" "Connection test requested in the administration interface." 0; then ntfy_result=ok; fi
+  fi
+  jq -nc --argjson time "$(date +%s)" --arg opentodo "$ot_result" --arg webdav "$dav_result" --arg gotify "$gotify_result" --arg ntfy "$ntfy_result" '{time:$time,opentodo:$opentodo,webdav:$webdav,gotify:$gotify,ntfy:$ntfy}' > "$admin_dir/admin-test.tmp" &&
     mv -f "$admin_dir/admin-test.tmp" "$admin_dir/admin-test.json"
 }
 admin_record() {

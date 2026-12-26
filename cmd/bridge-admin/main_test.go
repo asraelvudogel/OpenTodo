@@ -12,7 +12,7 @@ import (
 
 func TestAdministration(t *testing.T) {
 	dir := t.TempDir()
-	env := map[string]string{"LOG_LEVEL": "INFO", "GOTIFY_URL": "https://private-gotify.example", "GOTIFY_TOKEN": "secret", "WEBDAV_PASSWORD": "secret"}
+	env := map[string]string{"LOG_LEVEL": "INFO", "GOTIFY_URL": "https://private-gotify.example", "GOTIFY_TOKEN": "secret", "NTFY_URL": "https://private-ntfy.example", "NTFY_TOPIC": "private-topic", "NTFY_TOKEN": "secret", "NTFY_ERROR_AFTER": "4", "WEBDAV_PASSWORD": "secret"}
 	a := &Admin{Dir: dir, User: "admin", Password: "a very long random password", Env: func(k string) string { return env[k] }}
 	h := a.Handler()
 	req := func(method, path, body string, auth, csrf bool) *httptest.ResponseRecorder {
@@ -62,6 +62,11 @@ func TestAdministration(t *testing.T) {
 	check(req("PUT", "/api/settings", `{"LOG_LEVEL":"DEBUG"}`, true, true), 409)
 	check(req("PUT", "/api/settings", `{"ARCHIVE_MAX_COUNT":"-1"}`, true, true), 400)
 	check(req("PUT", "/api/settings", `{"GOTIFY_TOKEN":"new secret"}`, true, true), 400)
+	check(req("PUT", "/api/settings", `{"NTFY_TOKEN":"new secret"}`, true, true), 400)
+	check(req("PUT", "/api/settings", `{"NTFY_TOPIC":"new topic"}`, true, true), 400)
+	check(req("PUT", "/api/settings", `{"NTFY_ERROR_AFTER":"2"}`, true, true), 409)
+	check(req("PUT", "/api/settings", `{"NTFY_LOG_LEVEL":"invalid"}`, true, true), 400)
+	check(req("PUT", "/api/settings", `{"NTFY_LOG_LEVEL":"DEBUG","NTFY_NOTIFY_UNCHANGED":"true"}`, true, true), 200)
 	check(req("PUT", "/api/settings", `{"ARCHIVE_MAX_COUNT":"150","GOTIFY_LOG_LEVEL":"DEBUG"}`, true, true), 200)
 	w = req("GET", "/api/settings", "", true, false)
 	check(w, 200)
@@ -83,8 +88,11 @@ func TestAdministration(t *testing.T) {
 	}
 	w = req("GET", "/api/status", "", true, false)
 	check(w, 200)
-	if strings.Contains(w.Body.String(), "secret") || strings.Contains(w.Body.String(), "private-gotify") {
+	if strings.Contains(w.Body.String(), "secret") || strings.Contains(w.Body.String(), "private-gotify") || strings.Contains(w.Body.String(), "private-ntfy") || strings.Contains(w.Body.String(), "private-topic") {
 		t.Fatal("secrets leaked")
+	}
+	if !strings.Contains(w.Body.String(), `"ntfy_configured":true`) || !strings.Contains(w.Body.String(), `"version":"0.2.1"`) {
+		t.Fatal("ntfy configuration or version missing")
 	}
 	if err := os.Mkdir(a.path("history"), 0700); err != nil {
 		t.Fatal(err)

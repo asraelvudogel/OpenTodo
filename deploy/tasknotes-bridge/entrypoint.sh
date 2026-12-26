@@ -7,6 +7,7 @@ case "$interval" in ''|*[!0-9]*) echo "Invalid sync interval" >&2; exit 2;; esac
 mkdir -p /data/bridge
 . /compatibility.sh
 . /gotify.sh
+. /notifications.sh
 . /observability.sh
 . /admin.sh
 exec 9>>/data/sync.lock
@@ -172,9 +173,8 @@ while :; do
   if cycle_event; then
     admin_record || echo "Bridge: history unavailable (sync unaffected)" >&2
     log_cycle || echo "Bridge: cycle log unavailable" >&2
-    gt_sent=false
-    gotify_update || echo "Bridge Gotify: configuration or notification state unavailable (sync unaffected)" >&2
-    gotify_cycle_summary || echo "Bridge Gotify: cycle notification failed (sync unaffected)" >&2
+    notification_cycle gotify || echo "Bridge Gotify: notification failed (sync unaffected)" >&2
+    notification_cycle ntfy || echo "Bridge ntfy: notification failed (sync unaffected)" >&2
   else echo "Bridge: structured cycle report unavailable (sync unaffected)" >&2; fi
   admin_wait "$interval"
 done

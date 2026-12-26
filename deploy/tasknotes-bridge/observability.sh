@@ -8,7 +8,8 @@ truthy() { case "$1" in true|TRUE|1|yes|YES|on|ON) return 0;; *) return 1;; esac
 observability_config() {
   LOG_LEVEL=$(printf %s "${LOG_LEVEL:-INFO}" | tr '[:lower:]' '[:upper:]')
   GOTIFY_LOG_LEVEL=$(printf %s "${GOTIFY_LOG_LEVEL:-WARNING}" | tr '[:lower:]' '[:upper:]')
-  level_number "$LOG_LEVEL" >/dev/null && level_number "$GOTIFY_LOG_LEVEL" >/dev/null
+  NTFY_LOG_LEVEL=$(printf %s "${NTFY_LOG_LEVEL:-WARNING}" | tr '[:lower:]' '[:upper:]')
+  level_number "$LOG_LEVEL" >/dev/null && level_number "$GOTIFY_LOG_LEVEL" >/dev/null && level_number "$NTFY_LOG_LEVEL" >/dev/null
 }
 # The event includes no raw CLI stderr, warnings, IDs, files, op payloads,
 # credentials or arbitrary text. Titles and field names are held only in the
@@ -56,24 +57,4 @@ log_cycle() {
   # reports every attempted cycle and any change.
   if [ "$severity" = ERROR ] && ! enabled_level DEBUG "$LOG_LEVEL"; then return 0; fi
   printf '%s: %s\n' "$severity" "$(event_message "$lt" "$lf" "$trace")"
-}
-gotify_cycle_summary() {
-  [ -n "${GOTIFY_URL:-}" ] && [ "${gt_sent:-false}" = false ] || return 0
-  severity=$(event_level) || return 1
-  # Critical incident/recovery notifications remain under persistent dedup.
-  if [ "$reason" != ok ] || [ "$compat_state" = warning ]; then
-    # DEBUG/TRACE explicitly opted into every cycle can see deduplicated
-    # incidents as quiet summaries; normal notification levels stay quiet.
-    if ! enabled_level DEBUG "$GOTIFY_LOG_LEVEL" || ! truthy "${GOTIFY_NOTIFY_UNCHANGED:-false}"; then return 0; fi
-    severity=DEBUG
-  fi
-  enabled_level "$severity" "$GOTIFY_LOG_LEVEL" || return 0
-  if [ "$severity" = DEBUG ]; then truthy "${GOTIFY_NOTIFY_UNCHANGED:-false}" || return 0; fi
-  gt_titles=false gt_fields=false gt_trace=false
-  truthy "${GOTIFY_INCLUDE_TASK_TITLES:-false}" && gt_titles=true
-  if enabled_level DEBUG "$GOTIFY_LOG_LEVEL" && truthy "${GOTIFY_INCLUDE_FIELD_CHANGES:-false}"; then gt_fields=true; fi
-  [ "$GOTIFY_LOG_LEVEL" != TRACE ] || gt_trace=true
-  gt_pr=2
-  case "$severity" in WARNING) gt_pr=5;; DEBUG|TRACE) gt_pr=0;; esac
-  gotify_send "TaskNotes Bridge: $severity ($mode)" "$(event_message "$gt_titles" "$gt_fields" "$gt_trace")" "$gt_pr" || return 1
 }

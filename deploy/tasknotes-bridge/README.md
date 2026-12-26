@@ -1,4 +1,4 @@
-# OpenTodo TaskNotes Bridge — v0.2.0 (experimental)
+# OpenTodo TaskNotes Bridge — v0.2.1 (experimental)
 
 AGPL-3.0; based on OpenTodo upstream. The server and mobile app remain unchanged.
 This is a pre-release: use a disposable Vault and test account first.
@@ -262,7 +262,7 @@ does not consume the cap. Retain the local deletion backup and conflict files.
 Use **dockhand-compose.yml**, not the developer docker-compose.yml. Copy its
 raw contents from the fork into Dockhand's Compose editor. Set variables in
 the stack's environment UI using .env.example as reference; do not commit
-secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.0`
+secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.1`
 (only available after the GitHub Actions publisher succeeds; private packages
 require registry credentials configured in Dockhand). OpenTodo defaults to
 the official image `ghcr.io/opentodoapp/opentodo:1.25.2`, internal port 8080,
@@ -304,7 +304,7 @@ Set the numeric Linux user and group in Dockhand's stack environment:
 ```dotenv
 PUID=1000
 PGID=1000
-BRIDGE_IMAGE=ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.0
+BRIDGE_IMAGE=ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.1
 ```
 
 The defaults are 1000:1000. Use the actual numeric UID/GID of your intended
@@ -692,7 +692,8 @@ does not retroactively redact old entries. Paused health checks still
 verify connectivity/compatibility and require a prior completed cycle.
 Keep the existing host mount and back it up before updating; no migration
 of the merge base or pending journal is required.
-Archive/conflict/quarantine management remains planned for 0.2.1.
+Archive/conflict/quarantine management remains planned for a subsequent
+release; 0.2.1 is focused on adding ntfy without changing task mutations.
 
 With field change recording enabled, 0.2.0 includes bounded before/after
 values for recognized scheduling, priority, estimate and status fields
@@ -702,3 +703,43 @@ If a push-triggered release run is absent, dispatch “TaskNotes Bridge test
 and publish” on tasknotes-webdav. The optional release_commit input accepts
 the full SHA of an older ancestor commit, tests that exact source and builds
 the version it declares. No release is published before tests succeed.
+
+## 0.2.1 — ntfy notifications
+
+Use ntfy instead of, or alongside, Gotify. Set the server base URL (not the
+topic URL) and subscribe to the configured topic in the ntfy client:
+
+```yaml
+environment:
+  GOTIFY_URL: ""
+  NTFY_URL: https://ntfy.example.org
+  NTFY_TOPIC: tasknotes-bridge-private
+  NTFY_TOKEN: ${NTFY_TOKEN:-}
+  NTFY_LOG_LEVEL: WARNING
+  NTFY_NOTIFY_UNCHANGED: "false"
+  NTFY_INCLUDE_TASK_TITLES: "false"
+  NTFY_INCLUDE_FIELD_CHANGES: "false"
+  NTFY_ERROR_AFTER: "3"
+  NTFY_REMINDER_SECONDS: "3600"
+```
+
+- Leave `NTFY_URL` empty to disable ntfy. If both URLs are set, both services
+  receive independently filtered notifications. Set only one for a single
+  notification destination. Existing Gotify configurations and incident state
+  remain unchanged.
+- Create a protected topic and a publish-capable ntfy access token. A mounted
+  `NTFY_TOKEN_FILE` takes precedence; an unauthenticated topic can omit the
+  token, but is not recommended for task data. Use HTTPS in production.
+- Levels `ERROR`, `WARNING`, `INFO`, `DEBUG`, `TRACE` behave like Gotify.
+  Set `NTFY_LOG_LEVEL=DEBUG` and `NTFY_NOTIFY_UNCHANGED=true` to see idle cycles.
+  Titles and field changes are opt-in per service. Long messages are truncated
+  at ntfy's default message size with a note to consult local history.
+- Incident suppression, reminders, retry and recovery persist independently in
+  `/data/bridge/ntfy.json` (target fingerprint, no token). Push failures do not
+  change sync health. Connection tests in the web interface send a test
+  notification to each enabled service. The UI can adjust non-secret ntfy
+  policy settings when their ENV values are blank; URLs, topics and tokens
+  remain Docker-only.
+- When upgrading an existing Compose file rather than replacing it, add the
+  relevant NTFY variables to the bridge service's environment. Keep the existing
+  volume/bind mount, state and other settings.

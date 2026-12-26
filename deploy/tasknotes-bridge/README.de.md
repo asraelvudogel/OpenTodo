@@ -105,7 +105,7 @@ automatisch weiter.
 
 - Bridge stoppen, vollständigen bisherigen /data-Ordner sichern. Auch
   OpenTodo und Nextcloud regelmäßig sichern.
-- BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.0
+- BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.1
   ändern, sobald Release-CI und Veröffentlichung erfolgreich waren.
 - SSD-Mount, PUID/PGID, Token und WebDAV-Konfiguration beibehalten.
 - Im Bridge-Service die bisherige feste Serverversion entfernen:
@@ -229,7 +229,7 @@ URLs oder Zugangsdaten. Details stehen in den lokalen Logs.
 Ein gestoppter Container kann keine Nachricht mehr senden.
 
 Vor dem Update die Bridge stoppen und den vollständigen Datenordner
-sichern. BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.0
+sichern. BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.1
 ändern, sobald Release-CI das Image erfolgreich veröffentlicht hat.
 Die bestehende OpenTodo-Installation und alle übrigen Einstellungen
 beibehalten. Keine State- oder Journal-Dateien löschen.
@@ -268,7 +268,7 @@ solche gekennzeichnet.
 ## 0.2.0 — Webinterface (optional)
 
 In Dockhand den Bridge-Container auf Image
-`ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.0` umstellen.
+`ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.1` umstellen.
 Bestehenden Host-Mount `/data`, PUID/PGID, Nextcloud/OpenTodo-Zugangsdaten
 und den aktuellen Dry-Run-Modus beibehalten. Vor dem Update den Host-Ordner
 sichern. **Kein zusätzlicher Container und keine Datenbank erforderlich.**
@@ -321,7 +321,8 @@ standardmäßig nicht gespeichert. Abschalten der Option ändert neue Berichte,
 nicht ältere; alte Verlaufstage können bei gestopptem Container gelöscht
 werden. Konfiguration, Pause und Verlauf bleiben im bestehenden Host-Mount.
 Konfliktauflösung, Archiv-Wiederherstellung im UI, Quarantäneverwaltung und
-Einrichtungsassistent sind für 0.2.1 vorgesehen.
+Einrichtungsassistent bleiben für eine spätere Version vorgesehen. 0.2.1
+ergänzt ntfy ohne Änderungen an der Aufgaben-Synchronisation.
 
 Neu ab 0.2.0: Bei aktivierten Feldänderungen werden zusätzlich begrenzte
 Vorher-/Nachher-Werte für bekannte Termin-, Prioritäts-, Status- und
@@ -333,3 +334,44 @@ Falls ein GitHub-Push keinen Release-Lauf auslöst, kann der Workflow
 manuell gestartet werden; optional nimmt `release_commit` die vollständige
 Commit-SHA einer älteren Version auf diesem Branch entgegen. Die Pipeline
 testet und baut genau diesen Stand und veröffentlicht nur bei Erfolg.
+
+## 0.2.1 — ntfy als Alternative zu Gotify
+
+Im Bridge-Container unter `environment:`:
+
+```yaml
+GOTIFY_URL: ""
+NTFY_URL: https://ntfy.example.org
+NTFY_TOPIC: tasknotes-bridge-private
+NTFY_TOKEN: ${NTFY_TOKEN:-}
+NTFY_LOG_LEVEL: WARNING
+NTFY_NOTIFY_UNCHANGED: "false"
+NTFY_INCLUDE_TASK_TITLES: "false"
+NTFY_INCLUDE_FIELD_CHANGES: "false"
+NTFY_ERROR_AFTER: "3"
+NTFY_REMINDER_SECONDS: "3600"
+```
+
+- `NTFY_URL` ist die Basis-URL des Servers (ohne Topic). Im ntfy-Client das
+  konfigurierte Topic abonnieren. Ein leeres `NTFY_URL` deaktiviert ntfy.
+  Ist auch `GOTIFY_URL` gesetzt, werden beide Dienste unabhängig bedient.
+  Bestehende Gotify-Konfigurationen bleiben unverändert nutzbar.
+- Für produktive Nutzung HTTPS und ein geschütztes Topic mit einem ntfy-Zugriffstoken
+  mit Schreibrecht verwenden. Alternativ ist `NTFY_TOKEN_FILE` möglich
+  (gemountete Datei mit Vorrang). Ohne Token sind nur entsprechend freigegebene
+  Topics nutzbar; das ist für private Aufgabendaten nicht empfehlenswert.
+- Die Log-Level ERROR, WARNING, INFO, DEBUG und TRACE funktionieren wie bei
+  Gotify. Für jeden Sync `NTFY_LOG_LEVEL=DEBUG` und
+  `NTFY_NOTIFY_UNCHANGED=true` setzen. Aufgabentitel und Feldänderungen
+  werden ausschließlich nach expliziter Freigabe übermittelt. Lange Meldungen
+  werden auf die ntfy-Standardgröße begrenzt; Details bleiben im lokalen Verlauf,
+  soweit dessen Aufzeichnung aktiviert ist.
+- Fehler, Entwarnungen, Wiederholungen und Erinnerungsintervalle werden unabhängig
+  von Gotify gespeichert (`/data/bridge/ntfy.json`, ohne Token). Ein Ausfall
+  des Push-Diensts beeinträchtigt den Sync und dessen Healthcheck nicht.
+- Im Webinterface stehen ntfy-Einstellungen und Verbindungstest zur Verfügung.
+  Der Test sendet eine Nachricht an jeden konfigurierten Dienst. URL, Topic und
+  Token verbleiben ausschließlich in der Docker-Konfiguration.
+- Bei bestehendem Compose-Stack die gewünschten NTFY-Variablen unter
+  `environment:` des Bridge-Containers ergänzen. Das Datenverzeichnis und alle
+  übrigen Einstellungen beibehalten; kein Neuimport erforderlich.

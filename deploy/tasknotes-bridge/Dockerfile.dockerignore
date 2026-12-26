@@ -17,6 +17,7 @@
 !deploy/tasknotes-bridge/healthcheck.sh
 !deploy/tasknotes-bridge/compatibility.sh
 !deploy/tasknotes-bridge/gotify.sh
+!deploy/tasknotes-bridge/notifications.sh
 !deploy/tasknotes-bridge/observability.sh
 !deploy/tasknotes-bridge/admin.sh
 !deploy/tasknotes-bridge/UPSTREAM_VERSION

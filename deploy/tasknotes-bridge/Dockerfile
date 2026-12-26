@@ -7,7 +7,7 @@ COPY cmd/ot/ cmd/ot/
 COPY cmd/bridge-admin/ cmd/bridge-admin/
 COPY internal/ internal/
 COPY skills/ skills/
-ARG BRIDGE_VERSION=0.2.0
+ARG BRIDGE_VERSION=0.2.1
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=tasknotes-bridge-v${BRIDGE_VERSION}" -o /ot ./cmd/ot
 
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /bridge-admin ./cmd/bridge-admin
@@ -21,6 +21,7 @@ COPY deploy/tasknotes-bridge/entrypoint.sh /entrypoint.sh
 COPY deploy/tasknotes-bridge/healthcheck.sh /healthcheck.sh
 COPY deploy/tasknotes-bridge/compatibility.sh /compatibility.sh
 COPY deploy/tasknotes-bridge/gotify.sh /gotify.sh
+COPY deploy/tasknotes-bridge/notifications.sh /notifications.sh
 COPY deploy/tasknotes-bridge/observability.sh /observability.sh
 COPY deploy/tasknotes-bridge/admin.sh /admin.sh
 COPY deploy/tasknotes-bridge/UPSTREAM_VERSION /usr/local/share/tasknotes-bridge/upstream-version

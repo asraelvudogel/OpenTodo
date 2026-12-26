@@ -52,6 +52,12 @@ var settings = map[string]setting{
 	"GOTIFY_INCLUDE_FIELD_CHANGES":  {Default: "false", Label: "Gotify: Feldnamen", Type: "boolean"},
 	"GOTIFY_ERROR_AFTER":            {Default: "3", Label: "Fehlerbenachrichtigung nach Versuchen", Type: "integer", Min: 1, Max: 999999},
 	"GOTIFY_REMINDER_SECONDS":       {Default: "3600", Label: "Gotify Erinnerungsintervall (Sekunden; 0 = aus)", Type: "integer", Min: 0, Max: 8640000},
+	"NTFY_LOG_LEVEL":                {Default: "WARNING", Label: "ntfy Log-Level", Type: "level"},
+	"NTFY_NOTIFY_UNCHANGED":         {Default: "false", Label: "ntfy: unveränderte Syncs", Type: "boolean"},
+	"NTFY_INCLUDE_TASK_TITLES":      {Default: "false", Label: "ntfy: Aufgabentitel", Type: "boolean"},
+	"NTFY_INCLUDE_FIELD_CHANGES":    {Default: "false", Label: "ntfy: Feldnamen", Type: "boolean"},
+	"NTFY_ERROR_AFTER":              {Default: "3", Label: "ntfy: Fehlerbenachrichtigung nach Versuchen", Type: "integer", Min: 1, Max: 999999},
+	"NTFY_REMINDER_SECONDS":         {Default: "3600", Label: "ntfy Erinnerungsintervall (Sekunden; 0 = aus)", Type: "integer", Min: 0, Max: 8640000},
 	"HISTORY_RETENTION_DAYS":        {Default: "30", Label: "Verlauf aufbewahren (Tage)", Type: "integer", Min: 1, Max: 365},
 	"HISTORY_INCLUDE_TASK_TITLES":   {Default: "false", Label: "Verlauf: Aufgabentitel speichern", Type: "boolean"},
 	"HISTORY_INCLUDE_FIELD_CHANGES": {Default: "false", Label: "Verlauf: Feldnamen speichern", Type: "boolean"},
@@ -281,7 +287,7 @@ func (a *Admin) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	health := safeObject(a.path("health.json"), []string{"reason", "quarantined", "mode", "last_attempt", "last_success", "last_real_sync", "consecutive_failures", "conflicts", "warnings", "locked_mutations", "pending_mutations", "next_retry_at", "compatibility", "compatibility_detail", "server_version", "compatibility_mode"})
-	jsonReply(w, 200, map[string]any{"version": "0.2.0", "health_max_age": a.Env("HEALTH_MAX_AGE_SECONDS"), "profile": "default", "health": health, "paused": exists(a.path("admin-paused.json")), "queued": safeObject(a.path("admin-request.json"), []string{"action", "requested_at"}), "running": safeObject(a.path("admin-running.json"), []string{"action", "started"}), "connections": safeObject(a.path("admin-test.json"), []string{"time", "opentodo", "webdav", "gotify"}), "gotify_configured": a.Env("GOTIFY_URL") != "", "latest": safeObject(a.path("last-cycle.json"), []string{"started", "finished", "duration_seconds", "reason", "mode", "success", "tasks", "tracked", "created", "updated", "archived", "removed", "written", "conflicts", "warnings", "quarantined", "cursor", "archive_warning", "changes", "change_count", "level"})})
+	jsonReply(w, 200, map[string]any{"version": "0.2.1", "health_max_age": a.Env("HEALTH_MAX_AGE_SECONDS"), "profile": "default", "health": health, "paused": exists(a.path("admin-paused.json")), "queued": safeObject(a.path("admin-request.json"), []string{"action", "requested_at"}), "running": safeObject(a.path("admin-running.json"), []string{"action", "started"}), "connections": safeObject(a.path("admin-test.json"), []string{"time", "opentodo", "webdav", "gotify", "ntfy"}), "gotify_configured": a.Env("GOTIFY_URL") != "", "ntfy_configured": a.Env("NTFY_URL") != "", "latest": safeObject(a.path("last-cycle.json"), []string{"started", "finished", "duration_seconds", "reason", "mode", "success", "tasks", "tracked", "created", "updated", "archived", "removed", "written", "conflicts", "warnings", "quarantined", "cursor", "archive_warning", "changes", "change_count", "level"})})
 }
 
 // Only known date-named files are read; latest first, with bounded output.

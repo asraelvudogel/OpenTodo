@@ -1,0 +1,3 @@
+- [x] Implement the shared policy and ntfy transport; verify with bridge shell regressions.
+- [x] Integrate independent settings and connection tests; verify with Go admin tests and JavaScript syntax check.
+- [x] Document configuration and update version pins; verify with make docs and make docs-check.
