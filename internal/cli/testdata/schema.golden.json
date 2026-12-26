@@ -6153,6 +6153,23 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "details": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string"
+                        },
+                        "before": {
+                          "type": "string"
+                        },
+                        "after": {
+                          "type": "string"
+                        }
+                      }
+                    }
                   }
                 }
               }

@@ -1,4 +1,4 @@
-# OpenTodo TaskNotes Bridge — v0.1.9 (experimental)
+# OpenTodo TaskNotes Bridge — v0.2.0 (experimental)
 
 AGPL-3.0; based on OpenTodo upstream. The server and mobile app remain unchanged.
 This is a pre-release: use a disposable Vault and test account first.
@@ -262,7 +262,7 @@ does not consume the cap. Retain the local deletion backup and conflict files.
 Use **dockhand-compose.yml**, not the developer docker-compose.yml. Copy its
 raw contents from the fork into Dockhand's Compose editor. Set variables in
 the stack's environment UI using .env.example as reference; do not commit
-secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.9`
+secrets. The image pin is `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.0`
 (only available after the GitHub Actions publisher succeeds; private packages
 require registry credentials configured in Dockhand). OpenTodo defaults to
 the official image `ghcr.io/opentodoapp/opentodo:1.25.2`, internal port 8080,
@@ -304,7 +304,7 @@ Set the numeric Linux user and group in Dockhand's stack environment:
 ```dotenv
 PUID=1000
 PGID=1000
-BRIDGE_IMAGE=ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.9
+BRIDGE_IMAGE=ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.0
 ```
 
 The defaults are 1000:1000. Use the actual numeric UID/GID of your intended
@@ -663,3 +663,42 @@ cycles. Titles/field names require `GOTIFY_INCLUDE_TASK_TITLES` /
 TRACE adds cursor, duration, pending/locked and compatibility info, never
 raw HTTP headers or descriptions. Values of changed fields are intentionally
 not forwarded. Incident deduplication and recovery are preserved.
+
+## 0.2.0 — Optional administration
+
+Set `BRIDGE_WEB_ENABLED=true` and a unique random `BRIDGE_WEB_PASSWORD` of
+at least 16 characters, or mount a secret and set `BRIDGE_WEB_PASSWORD_FILE`.
+Default username: admin. Container port 8081; uncomment the optional compose host mapping
+127.0.0.1:8083 if needed; keep OpenTodo's 8082 mapping unchanged. Use HTTPS through
+your trusted reverse proxy for remote access (HTTP Basic Auth); do not
+publish this management endpoint directly to the Internet. Disabled by
+default. No additional image/service or database is required.
+
+The dashboard is backed by the real scheduler and its health data. It offers
+filterable live history (last 250 cycles, maximum 4 MiB per API response),
+pause/resume, queued manual sync/dry-run and read-only connection checks
+(Gotify sends an explicit test message). A single request slot prevents
+concurrent manual runs; all task operations still use the existing lock
+and compatibility gate. Pausing never interrupts an existing sync. A global
+dry-run cannot be turned into a real sync by clicking Sync now.
+Manual requests are acknowledged as queued, not as completed.
+
+Non-empty ENV values take precedence and are disabled in the form. Remove
+or blank editable variables to use the persistent web settings. Connection
+credentials and URLs remain ENV/secret-only. History is private per-day
+JSONL in /data/bridge/history, max 16 MiB per day, default retention 30 days.
+Opt-in title/field recording is independent of Gotify. Turning it off
+does not retroactively redact old entries. Paused health checks still
+verify connectivity/compatibility and require a prior completed cycle.
+Keep the existing host mount and back it up before updating; no migration
+of the merge base or pending journal is required.
+Archive/conflict/quarantine management remains planned for 0.2.1.
+
+With field change recording enabled, 0.2.0 includes bounded before/after
+values for recognized scheduling, priority, estimate and status fields
+where available. Descriptions, free text, IDs and credentials are excluded.
+
+If a push-triggered release run is absent, dispatch “TaskNotes Bridge test
+and publish” on tasknotes-webdav. The optional release_commit input accepts
+the full SHA of an older ancestor commit, tests that exact source and builds
+the version it declares. No release is published before tests succeed.

@@ -1,9 +1,13 @@
 package vault
 
 import (
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -30,10 +34,71 @@ type BridgeReport struct {
 	Changes        []BridgeChange `json:"changes,omitempty"`
 }
 type BridgeChange struct {
-	Kind      string   `json:"kind"`
-	Direction string   `json:"direction"`
-	Title     string   `json:"title,omitempty"`
-	Fields    []string `json:"fields,omitempty"`
+	Kind      string              `json:"kind"`
+	Direction string              `json:"direction"`
+	Title     string              `json:"title,omitempty"`
+	Fields    []string            `json:"fields,omitempty"`
+	Details   []BridgeFieldChange `json:"details,omitempty"`
+}
+
+// Values are deliberately limited to recognized scheduling/status metadata.
+// Never include arbitrary text fields, descriptions, IDs, labels or URLs.
+type BridgeFieldChange struct {
+	Field  string `json:"field"`
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
+var bridgeDate = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9:.,+Z-]+)?$`)
+
+func bridgeAppValue(field string, raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "—", true
+	}
+	switch field {
+	case "priority", "estimate_minutes", "completed_at":
+		var n int64
+		if json.Unmarshal(raw, &n) == nil && n >= 0 {
+			if field == "completed_at" {
+				return time.UnixMilli(n).UTC().Format(time.RFC3339), true
+			}
+			return strconv.FormatInt(n, 10), true
+		}
+	case "deadline":
+		var date string
+		if json.Unmarshal(raw, &date) == nil && bridgeDate.MatchString(date) {
+			return date, true
+		}
+	case "due":
+		var d Due
+		if json.Unmarshal(raw, &d) == nil && bridgeDate.MatchString(d.Date) {
+			if d.Time == nil {
+				return d.Date, true
+			}
+			if bridgeDate.MatchString(d.Date + "T" + *d.Time) {
+				return d.Date + " " + *d.Time, true
+			}
+		}
+	}
+	return "", false
+}
+func bridgeNoteValue(kind, value string) (string, bool) {
+	if value == "" {
+		return "—", true
+	}
+	switch kind {
+	case "scheduled", "due", "completedDate":
+		if bridgeDate.MatchString(value) && len(value) < 64 {
+			return value, true
+		}
+	case "priority", "status", "timeEstimate":
+		if len([]rune(value)) <= 60 && strings.IndexFunc(value, func(r rune) bool {
+			return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == ' ' || r == '-' || r == '_' || r == '.')
+		}) < 0 {
+			return value, true
+		}
+	}
+	return "", false
 }
 
 func bridgeTitle(s string) string {
@@ -129,6 +194,7 @@ func (e *engine) bridgeOutgoing() {
 		return
 	}
 	byTask := map[string]map[string]bool{}
+	byTaskOps := map[string][]Op{}
 	for _, op := range e.ops {
 		if op.Entity != "task" {
 			continue
@@ -137,12 +203,13 @@ func (e *engine) bridgeOutgoing() {
 			byTask[op.EntityID] = map[string]bool{}
 		}
 		byTask[op.EntityID][op.Field] = true
+		byTaskOps[op.EntityID] = append(byTaskOps[op.EntityID], op)
 	}
 	for _, id := range sortedKeys(byTask) {
 		fields := byTask[id]
 		if fields["deleted_at"] && len(fields) == 1 {
 			// Archive/removal already recorded by the guard; restores are distinct.
-			for _, op := range e.ops {
+			for _, op := range byTaskOps[id] {
 				if op.Entity == "task" && op.EntityID == id && op.Field == "deleted_at" && string(op.Value) == "null" {
 					e.bridgeChange("restored", "TaskNotes → OpenTodo", e.bridgeTaskTitle(id), nil)
 					break
@@ -159,5 +226,21 @@ func (e *engine) bridgeOutgoing() {
 			title = s
 		}
 		e.bridgeChange(kind, "TaskNotes → OpenTodo", title, sortedKeys(fields))
+		if kind == "updated" {
+			details := []BridgeFieldChange{}
+			for _, op := range byTaskOps[id] {
+				switch op.Field {
+				case "due", "deadline", "priority", "estimate_minutes", "completed_at":
+				default:
+					continue
+				}
+				before, bok := bridgeAppValue(op.Field, e.app.Get("task", id).raw(op.Field))
+				after, aok := bridgeAppValue(op.Field, op.Value)
+				if bok && aok && before != after {
+					details = append(details, BridgeFieldChange{Field: op.Field, Before: before, After: after})
+				}
+			}
+			e.rep.Bridge.Changes[len(e.rep.Bridge.Changes)-1].Details = details
+		}
 	}
 }

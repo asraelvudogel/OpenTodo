@@ -3,11 +3,17 @@ on:
   push:
     branches: [tasknotes-webdav]
     paths:
+      - 'cmd/bridge-admin/**'
       - 'internal/vault/**'
       - 'internal/cli/**'
       - 'deploy/tasknotes-bridge/**'
       - '.github/workflows/tasknotes-bridge-release.yml'
   workflow_dispatch:
+    inputs:
+      release_commit:
+        description: "Optional older tested bridge commit SHA on tasknotes-webdav"
+        type: string
+        required: false
   pull_request:
     branches: [tasknotes-webdav]
 permissions:
@@ -20,11 +26,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - name: Select historical release commit (manual dispatch only)
+        if: github.event_name == 'workflow_dispatch' && inputs.release_commit != ''
+        env:
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+        run: |
+          set -eu
+          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$RELEASE_COMMIT" "$GITHUB_SHA"
+          git checkout --detach "$RELEASE_COMMIT"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
       - run: go test ./internal/vault ./internal/cli
       - run: go build -trimpath ./cmd/ot
+      - name: Bridge admin build and tests (when present)
+        run: |
+          if [ -d cmd/bridge-admin ]; then
+            go test ./cmd/bridge-admin
+            go build -trimpath ./cmd/bridge-admin
+          fi
       - run: sh deploy/tasknotes-bridge/test-health.sh
       - run: docker compose --env-file deploy/tasknotes-bridge/.env.example -f deploy/tasknotes-bridge/dockhand-compose.yml config --quiet
       - name: Official server compatibility and archive lifecycle
@@ -39,6 +62,16 @@ jobs:
         run: |
           docker build -f deploy/tasknotes-bridge/Dockerfile -t bridge-ci .
           docker run --rm --entrypoint ot bridge-ci version
+      - name: Admin HTTP smoke test
+        run: |
+          set -eu
+          if [ ! -d cmd/bridge-admin ]; then exit 0; fi
+          docker run -d --name bridge-ci-admin --user 1000:1000 --entrypoint /usr/local/bin/bridge-admin -e BRIDGE_WEB_PASSWORD=fixture-admin-password -p 127.0.0.1:18083:8081 bridge-ci
+          trap 'docker logs bridge-ci-admin; docker rm -fv bridge-ci-admin' EXIT
+          for i in $(seq 1 30); do curl -fsS -u admin:fixture-admin-password http://127.0.0.1:18083/ >/dev/null && break; sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18083/api/status)" = 401
+          curl -fsS -u admin:fixture-admin-password http://127.0.0.1:18083/api/status | jq -e --arg version "$(cat deploy/tasknotes-bridge/VERSION)" '.version==$version'
+          curl -fsS -u admin:fixture-admin-password -H 'Content-Type: application/json' -H 'X-Bridge-Request: 1' -X POST -d '{"action":"dry-run"}' http://127.0.0.1:18083/api/action | jq -e '.status=="accepted"'
       - name: Bridge permissions and identity regression
         run: sh deploy/tasknotes-bridge/test-permissions.sh bridge-ci
   publish:
@@ -50,6 +83,17 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - name: Select historical release commit (manual dispatch only)
+        if: github.event_name == 'workflow_dispatch' && inputs.release_commit != ''
+        env:
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+        run: |
+          set -eu
+          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$RELEASE_COMMIT" "$GITHUB_SHA"
+          git checkout --detach "$RELEASE_COMMIT"
       - name: Check release tag
         id: version
         env:
@@ -88,4 +132,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "bridge-v$VERSION" --target "$GITHUB_SHA" --title "TaskNotes Bridge $VERSION" --notes "Tested against OpenTodo $(cat deploy/tasknotes-bridge/UPSTREAM_VERSION). Image: ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:$VERSION. Follow Dockhand instructions; no automatic deployment." --prerelease --latest=false
+          gh release create "bridge-v$VERSION" --target "$(git rev-parse HEAD)" --title "TaskNotes Bridge $VERSION" --notes "Tested against OpenTodo $(cat deploy/tasknotes-bridge/UPSTREAM_VERSION). Image: ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:$VERSION. Follow Dockhand instructions; no automatic deployment." --prerelease --latest=false

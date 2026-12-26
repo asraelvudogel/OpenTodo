@@ -47,3 +47,18 @@ func TestBridgeArchivePolicy(t *testing.T) {
 		t.Fatal("percentage cap bypassed")
 	}
 }
+
+func TestBridgeDiagnosticValues(t *testing.T) {
+	if v, ok := bridgeAppValue("priority", []byte("2")); !ok || v != "2" {
+		t.Fatal("priority missing")
+	}
+	if v, ok := bridgeAppValue("due", []byte(`{"date":"2026-12-28","time":"14:00","tz":"Europe/Berlin"}`)); !ok || v != "2026-12-28 14:00" {
+		t.Fatal("date missing")
+	}
+	if _, ok := bridgeAppValue("description", []byte(`"private"`)); ok {
+		t.Fatal("description accepted")
+	}
+	if _, ok := bridgeNoteValue("status", "https://secret.example"); ok {
+		t.Fatal("arbitrary URL accepted")
+	}
+}

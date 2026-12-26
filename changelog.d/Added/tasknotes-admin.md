@@ -1,0 +1,1 @@
+TaskNotes Bridge 0.2.0: optional authenticated management UI, persistent sanitized sync history, ENV-aware settings, serialized manual sync/dry-run and pause/resume, read-only connection tests, responsive light/dark presentation.

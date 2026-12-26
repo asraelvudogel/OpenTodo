@@ -85,6 +85,7 @@ func (e *engine) planNotes(dry bool) error {
 		text, ok := e.noteText(m, v, n, id)
 		if ok && e.rep.Bridge != nil {
 			fields := []string{}
+			details := []BridgeFieldChange{}
 			if had {
 				before, after := n.f, ParseFront(text)
 				// Report changed property names, including removals and list edits.
@@ -99,8 +100,20 @@ func (e *engine) planNotes(dry bool) error {
 					if key == keyID || key == ns.set.key("dateModified") {
 						continue
 					}
-					if !reflect.DeepEqual(before.get(key), after.get(key)) {
-						fields = append(fields, key)
+					old, new := before.get(key), after.get(key)
+					if old != nil && new != nil && reflect.DeepEqual(before.Lines[old.start:old.end], after.Lines[new.start:new.end]) {
+						continue
+					}
+					fields = append(fields, key)
+					for _, kind := range []string{"status", "priority", "scheduled", "due", "completedDate", "timeEstimate"} {
+						if key != ns.set.key(kind) {
+							continue
+						}
+						bv, bok := bridgeNoteValue(kind, before.str(key))
+						av, aok := bridgeNoteValue(kind, after.str(key))
+						if bok && aok && bv != av {
+							details = append(details, BridgeFieldChange{Field: key, Before: bv, After: av})
+						}
 					}
 				}
 				if before.Body != after.Body {
@@ -112,6 +125,7 @@ func (e *engine) planNotes(dry bool) error {
 				kind = "created"
 			}
 			e.bridgeChange(kind, "OpenTodo → TaskNotes", v.text("task", id, "title"), fields)
+			e.rep.Bridge.Changes[len(e.rep.Bridge.Changes)-1].Details = details
 		}
 		if !ok {
 			tn.Hashes[p] = hashOf(n.raw)

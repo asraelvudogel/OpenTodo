@@ -9,8 +9,10 @@ sed -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/usr/local/share/tasknotes-brid
 sed -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/compatibility.sh@$tmp/compat@g" "$here/healthcheck.sh" > "$tmp/health"
 sed -e "s@/data/bridge@$tmp/data/bridge@g" "$here/gotify.sh" > "$tmp/gotify"
 cp "$here/observability.sh" "$tmp/observability"
-sed -e "s@/observability.sh@$tmp/observability@g" -e "s@/gotify.sh@$tmp/gotify@g" -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/data/sync.lock@$tmp/data/sync.lock@g" -e "s@/compatibility.sh@$tmp/compat@g" \
-  -e 's/while :; do/for cycle in 1; do/' -e '/sleep "\$interval" \& wait \$!/d' "$here/entrypoint.sh" > "$tmp/entry"
+sed -e "s@/data/bridge@$tmp/data/bridge@g" "$here/admin.sh" > "$tmp/admin"
+printf "\nadmin_wait() { :; }\n" >> "$tmp/admin"
+sed -e "s@/admin.sh@$tmp/admin@g" -e "s@/observability.sh@$tmp/observability@g" -e "s@/gotify.sh@$tmp/gotify@g" -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/data/sync.lock@$tmp/data/sync.lock@g" -e "s@/compatibility.sh@$tmp/compat@g" \
+  -e 's/while :; do/for cycle in 1; do/' -e '/admin_wait "\$interval"/d' "$here/entrypoint.sh" > "$tmp/entry"
 cat > "$tmp/bin/curl" <<'MOCK'
 #!/bin/sh
 case "$*" in
@@ -34,8 +36,9 @@ case "$*" in
     [ "${TEST_BAD_PROBE:-0}" = 0 ] || exit 1
     echo '{"compatibility":1,"written":0,"created":0,"updated":0,"trashed":0,"conflicts":0}';;
   *) echo sync >> "$CALLS"
+    printf "%s\n" "${TASKNOTES_DRY_RUN:-false}" > "$CALLS.mode"
     case "${TEST_SYNC:-ok}" in
-      archive) echo '{"tasks":20,"written":5,"created":0,"updated":0,"trashed":5,"conflicts":0,"warnings":[],"cursor":3,"bridge":{"active":15,"archived":5,"removed":0,"archive_warning":true,"changes":[{"kind":"archived","direction":"TaskNotes → OpenTodo","title":"Archive title","fields":["deleted_at"]}]}}';;
+      archive) echo '{"tasks":20,"written":5,"created":0,"updated":0,"trashed":5,"conflicts":0,"warnings":[],"cursor":3,"bridge":{"active":15,"archived":5,"removed":0,"archive_warning":true,"changes":[{"kind":"archived","direction":"TaskNotes → OpenTodo","title":"Archive title","fields":["deleted_at","priority"],"details":[{"field":"priority","before":"2","after":"1"}]}]}}';;
       degraded) echo '{"tasks":2,"written":1,"created":0,"updated":0,"trashed":0,"conflicts":0,"quarantined":1,"warnings":["TaskNote quarantined: \"private filename.md\" (missing YAML)"],"cursor":2}';;
       transient) echo 'ot: connection reset by peer' >&2; exit 1;;
       locked) echo 'ot: WebDAV file-locked: 1 mutation(s) pending; journal retained' >&2; exit 1;;
@@ -47,6 +50,7 @@ esac
 MOCK
 chmod +x "$tmp/bin/"*
 export PATH="$tmp/bin:$PATH" OPENTODO_URL=http://fixture OPENTODO_TOKEN=test WEBDAV_TASKS_URL=https://fixture/tasks WEBDAV_USERNAME=test WEBDAV_PASSWORD=test OPENTODO_EXPECTED_VERSION= OT_COMPATIBILITY_MODE=auto
+export TASKNOTES_DRY_RUN=false
 export PUSHES="$tmp/pushes"
 touch "$PUSHES"
 export CALLS="$tmp/calls" SCHEMA="$here/../../internal/cli/testdata/schema.golden.json"
@@ -203,3 +207,44 @@ unset TEST_SYNC
 export GOTIFY_LOG_LEVEL=DEBUG GOTIFY_NOTIFY_UNCHANGED=true
 entry; tail -1 "$PUSHES" | jq -e '.priority==0 and (.message|contains("Tasks: 1"))' >/dev/null
 echo "Archive warning, title opt-in and DEBUG no-change tests passed"
+
+# Persistence, ENV precedence, pause and single requested Dry-Run.
+export HISTORY_INCLUDE_TASK_TITLES=true
+printf '%s
+' '{"SYNC_INTERVAL_SECONDS":"45","ARCHIVE_MAX_COUNT":"77","LOG_LEVEL":"TRACE"}' > "$tmp/data/bridge/admin-settings.json"
+export TEST_SYNC=archive
+entry
+jq -e '.level=="WARNING" and .archived==5 and .changes[0].title=="Archive title"' "$tmp/data/bridge/last-cycle.json" >/dev/null
+test -s "$tmp/data/bridge/history/$(date -u +%F).jsonl"
+unset TEST_SYNC
+touch "$tmp/data/bridge/admin-paused.json"
+before=$(count sync); entry; [ "$(count sync)" = "$before" ]
+echo '{"action":"dry-run"}' > "$tmp/data/bridge/admin-request.json"
+entry; jq -e '.mode=="dry-run"' "$status" >/dev/null
+[ "$(cat "$CALLS.mode")" = true ]
+[ "$(count sync)" = "$((before+1))" ]
+echo '{"action":"test"}' > "$tmp/data/bridge/admin-request.json"
+entry; jq -e '.opentodo=="ok" and .webdav=="ok"' "$tmp/data/bridge/admin-test.json" >/dev/null
+[ "$(count sync)" = "$((before+1))" ]
+rm "$tmp/data/bridge/admin-paused.json"
+printf '%s
+' '{"ARCHIVE_MAX_COUNT":"not-a-number"}' > "$tmp/data/bridge/admin-settings.json"
+before=$(count sync); entry; [ "$(count sync)" = "$before" ]
+assert_reason configuration
+echo "Administration scheduler, history, pause, dry-run and connection test regressions passed"
+export LOG_LEVEL= GOTIFY_LOG_LEVEL= HISTORY_INCLUDE_TASK_TITLES=
+printf '%s\n' '{"LOG_LEVEL":"DEBUG","GOTIFY_LOG_LEVEL":"ERROR","HISTORY_INCLUDE_TASK_TITLES":"true"}' > "$tmp/data/bridge/admin-settings.json"
+export TEST_SYNC=archive
+entry
+jq -e '.changes[0].title=="Archive title"' "$tmp/data/bridge/last-cycle.json" >/dev/null
+# Pausing doesn't bypass actual connection health.
+record ok 1 0; touch "$tmp/data/bridge/admin-paused.json"; check
+TEST_DAV_CODE=401; export TEST_DAV_CODE; bad; unset TEST_DAV_CODE
+rm "$tmp/data/bridge/admin-paused.json"
+echo "Blank ENV precedence and paused health passed"
+
+export TEST_SYNC=archive GOTIFY_LOG_LEVEL=DEBUG GOTIFY_INCLUDE_TASK_TITLES=false GOTIFY_INCLUDE_FIELD_CHANGES=true HISTORY_INCLUDE_FIELD_CHANGES=false
+entry
+tail -1 "$PUSHES" | jq -e '(.message|contains("priority: 2 → 1")) and (.message|contains("Archive title")|not)' >/dev/null
+jq -e '.changes[0]|has("details")|not' "$tmp/data/bridge/last-cycle.json" >/dev/null
+echo "Bounded before/after details and independent sink privacy passed"

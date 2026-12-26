@@ -24,7 +24,7 @@ mode=$(jq -er '.mode' "$status")
 age=$(($(date +%s)-last))
 max="${HEALTH_MAX_AGE_SECONDS:-900}"
 case "$max" in ''|*[!0-9]*) fail "Invalid HEALTH_MAX_AGE_SECONDS";; esac
-[ "$last" -gt 0 ] && [ "$age" -le "$max" ] || fail "No recent successful $mode cycle (reason=$reason, age=${age}s)"
+[ "$last" -gt 0 ] && { [ "$age" -le "$max" ] || [ -e /data/bridge/admin-paused.json ]; } || fail "No recent successful $mode cycle (reason=$reason, age=${age}s)"
 case "$reason" in ok) ;; degraded) fail "Degraded: $(jq -r ' .quarantined // 0 ' "$status") quarantined TaskNote(s); unrelated tasks continue";; temporary-failure) [ "$failures" -lt 3 ] || fail "Repeated sync failure";; *) fail "Sync blocked: $reason";; esac
 if [ -d /data/bridge/conflicts ] && [ -n "$(find /data/bridge/conflicts -type f -name '*.md' -print -quit)" ]; then fail "Retained conflict report needs review"; fi
 [ ! -e /data/bridge/pending.json ] || fail "Pending WebDAV publication requires recovery"
@@ -48,4 +48,5 @@ password="${WEBDAV_PASSWORD:-}"
 if [ -n "${WEBDAV_PASSWORD_FILE:-}" ]; then password=$(cat "$WEBDAV_PASSWORD_FILE"); fi
 code=$(curl --proto =https --silent --max-time 8 -o /dev/null -w '%{http_code}' --user "${WEBDAV_USERNAME:-}:$password" -X PROPFIND -H 'Depth: 0' -H 'Content-Type: application/xml' --data '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>' "$WEBDAV_TASKS_URL") || fail "WebDAV unreachable"
 [ "$code" = 207 ] || fail "WebDAV authentication or access failed (HTTP $code)"
+if [ -e /data/bridge/admin-paused.json ]; then echo "Healthy: intentionally paused; last success ${age}s ago; API and WebDAV reachable"; exit 0; fi
 echo "Healthy: $mode, last success ${age}s ago, OpenTodo $version; authenticated API and WebDAV; policy=$reason; compatibility=$compat"

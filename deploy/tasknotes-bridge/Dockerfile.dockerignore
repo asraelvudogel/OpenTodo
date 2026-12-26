@@ -4,6 +4,8 @@
 !cmd/
 !cmd/ot/
 !cmd/ot/**
+!cmd/bridge-admin/
+!cmd/bridge-admin/**
 !internal/
 !internal/**
 !skills/
@@ -16,6 +18,7 @@
 !deploy/tasknotes-bridge/compatibility.sh
 !deploy/tasknotes-bridge/gotify.sh
 !deploy/tasknotes-bridge/observability.sh
+!deploy/tasknotes-bridge/admin.sh
 !deploy/tasknotes-bridge/UPSTREAM_VERSION
 internal/web/dist
 **/.env

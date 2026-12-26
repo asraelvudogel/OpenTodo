@@ -20,7 +20,7 @@ cycle_event() {
      tasks:(.bridge.active // .tasks),tracked:.tasks,created:.created,updated:.updated,trashed:.trashed,written:.written,conflicts:.conflicts,warnings:(.warnings|length),quarantined:(.quarantined//0),cursor:.cursor,
      archived:(.bridge.archived//0),removed:(.bridge.removed//0),archive_warning:(.bridge.archive_warning//false),
      locked:$locked,pending:$pending,next_retry_at:$retry,
-     changes:[(.bridge.changes//[])[] | select(type=="object") | {kind:(.kind//""),direction:(.direction//""),title:((.title//"")|tostring|.[0:300]),fields:[(.fields//[])[]|tostring|.[0:100]]}]}' "$out" > "$event"
+     changes:[(.bridge.changes//[])[] | select(type=="object") | {kind:(.kind//""),direction:(.direction//""),title:((.title//"")|tostring|.[0:300]),fields:[(.fields//[])[]|tostring|.[0:100]],details:[(.details//[])[]|{field:(.field|tostring|.[0:100]),before:(.before|tostring|.[0:100]),after:(.after|tostring|.[0:100])}]}]}' "$out" > "$event"
   else
     jq -nc --arg reason "$reason" --arg mode "$mode" --arg compatibility "$compat_state" --argjson start "$started" --argjson end "$(date +%s)" --argjson failures "$failures" --argjson locked "$locked" --argjson pending "$pending" --argjson retry "$next_retry" '
     {started:$start,finished:$end,duration_seconds:($end-$start),reason:$reason,mode:$mode,compatibility:$compatibility,success:false,failures:$failures,locked:$locked,pending:$pending,next_retry_at:$retry,changes:[]}' > "$event"
@@ -39,7 +39,7 @@ event_message() {
   + (if $trace=="true" then "\nCursor: \(.cursor // "n/a") | Compatibility: \(.compatibility) | Pending: \(.pending) | Locked: \(.locked) | Next retry: \(.next_retry_at)" else "" end)
   + (if $titles=="true" or $fields=="true" then
      (([.changes[] | select(.kind=="archived" or .kind=="removed")]+[.changes[]|select(.kind!="archived" and .kind!="removed")]) as $changes |
-      ([ $changes[:120][] | "\n• \(.kind) (\(.direction))" + (if $titles=="true" and .title!="" then ": "+.title else "" end) + (if $fields=="true" and (.fields|length)>0 then " ["+(.fields|join(", "))+"]" else "" end)]|join("")) +
+      ([ $changes[:120][] | "\n• \(.kind) (\(.direction))" + (if $titles=="true" and .title!="" then ": "+.title else "" end) + (if $fields=="true" and (.fields|length)>0 then " ["+(.fields|join(", "))+"]" + ([.details[]? | "\n  "+.field+": "+.before+" → "+.after]|join("")) else "" end)]|join("")) +
       (if ($changes|length)>120 then "\n… \(($changes|length)-120) further changes (see local history)." else "" end))
     else "" end)' "$event"
 }
@@ -61,7 +61,12 @@ gotify_cycle_summary() {
   [ -n "${GOTIFY_URL:-}" ] && [ "${gt_sent:-false}" = false ] || return 0
   severity=$(event_level) || return 1
   # Critical incident/recovery notifications remain under persistent dedup.
-  [ "$reason" = ok ] && [ "$compat_state" != warning ] || return 0
+  if [ "$reason" != ok ] || [ "$compat_state" = warning ]; then
+    # DEBUG/TRACE explicitly opted into every cycle can see deduplicated
+    # incidents as quiet summaries; normal notification levels stay quiet.
+    if ! enabled_level DEBUG "$GOTIFY_LOG_LEVEL" || ! truthy "${GOTIFY_NOTIFY_UNCHANGED:-false}"; then return 0; fi
+    severity=DEBUG
+  fi
   enabled_level "$severity" "$GOTIFY_LOG_LEVEL" || return 0
   if [ "$severity" = DEBUG ]; then truthy "${GOTIFY_NOTIFY_UNCHANGED:-false}" || return 0; fi
   gt_titles=false gt_fields=false gt_trace=false

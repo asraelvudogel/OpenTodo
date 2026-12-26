@@ -105,7 +105,7 @@ automatisch weiter.
 
 - Bridge stoppen, vollständigen bisherigen /data-Ordner sichern. Auch
   OpenTodo und Nextcloud regelmäßig sichern.
-- BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.9
+- BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.0
   ändern, sobald Release-CI und Veröffentlichung erfolgreich waren.
 - SSD-Mount, PUID/PGID, Token und WebDAV-Konfiguration beibehalten.
 - Im Bridge-Service die bisherige feste Serverversion entfernen:
@@ -229,7 +229,7 @@ URLs oder Zugangsdaten. Details stehen in den lokalen Logs.
 Ein gestoppter Container kann keine Nachricht mehr senden.
 
 Vor dem Update die Bridge stoppen und den vollständigen Datenordner
-sichern. BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.1.9
+sichern. BRIDGE_IMAGE auf ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.0
 ändern, sobald Release-CI das Image erfolgreich veröffentlicht hat.
 Die bestehende OpenTodo-Installation und alle übrigen Einstellungen
 beibehalten. Keine State- oder Journal-Dateien löschen.
@@ -264,3 +264,72 @@ Fehlern der Benachrichtigung vom Sync unabhängig; Incident-/Recovery-Meldungen
 behalten ihre persistente Wiederholungsbremse. Regelmäßige DEBUG-Nachrichten
 mit Priorität 0 können sehr zahlreich werden. Dry-Run-Nachrichten sind als
 solche gekennzeichnet.
+
+## 0.2.0 — Webinterface (optional)
+
+In Dockhand den Bridge-Container auf Image
+`ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.0` umstellen.
+Bestehenden Host-Mount `/data`, PUID/PGID, Nextcloud/OpenTodo-Zugangsdaten
+und den aktuellen Dry-Run-Modus beibehalten. Vor dem Update den Host-Ordner
+sichern. **Kein zusätzlicher Container und keine Datenbank erforderlich.**
+
+```yaml
+environment:
+  BRIDGE_WEB_ENABLED: "true"
+  BRIDGE_WEB_USERNAME: admin
+  BRIDGE_WEB_PASSWORD: "${BRIDGE_WEB_PASSWORD}"
+  # Alternativ BRIDGE_WEB_PASSWORD_FILE mit gemountetem Secret.
+  # Leer lassen/entfernen, wenn Änderungen im Web-UI erlaubt sein sollen:
+  GOTIFY_LOG_LEVEL: ""
+  GOTIFY_NOTIFY_UNCHANGED: ""
+  HISTORY_INCLUDE_TASK_TITLES: ""
+ports:
+  - "127.0.0.1:8083:8081"
+```
+
+Der Passwortwert muss eindeutig, zufällig und mindestens 16 Zeichen lang
+sein. Port-Mapping bei direktem Zugriff in der Compose-Datei ergänzen bzw.
+aktivieren. Auf dem Docker-Host: http://127.0.0.1:8083. Für Zoraxy den internen
+Container-Port 8081 im gemeinsamen Docker-Netz verwenden und ausschließlich
+über HTTPS bereitstellen (Basic Auth; nicht direkt ins Internet freigeben).
+OpenTodo auf Port 8082 bleibt unverändert. Ohne Aktivierung lauscht der
+Admin-Webserver nicht; die Bridge arbeitet weiter.
+
+- Übersicht: aktuelle Statistiken, Health- und Kompatibilitätsstatus,
+  Konflikte, Quarantäne, offene Mutationen.
+- Sync-Verlauf: live aktualisierte letzte 250 Berichte (Filter, Titel/Felder
+  sofern aktiviert); gespeichert als private tägliche JSONL-Dateien unter
+  `/data/bridge/history`, standardmäßig 30 Tage, maximal 16 MiB pro Tag.
+  Das Live-API-Ergebnis ist zusätzlich auf 4 MiB begrenzt.
+- Pausieren/Fortsetzen und einzelne Syncs/Dry-Runs: laufende Syncs werden
+  nicht abgebrochen; manuelle Vorgänge laufen ausschließlich unter dem
+  bestehenden Sync-Lock. Ein dauerhaft aktivierter Dry-Run kann nicht durch
+  „Jetzt synchronisieren” versehentlich überschrieben werden.
+- Verbindungstests: OpenTodo API/CLI, WebDAV (nur PROPFIND), Gotify
+  (explizite Testnachricht). Kein Test schreibt Aufgaben.
+- Einstellungen: Intervall, Archivierungsschutz, Log-Level, Gotify-
+  Benachrichtigungsoptionen, Aufbewahrung und Datenschutz. Änderungen
+  werden atomar in `/data/bridge/admin-settings.json` gespeichert und
+  gelten ab dem nächsten Durchlauf. Nichtleere ENV-Werte haben Vorrang
+  und sind im UI gesperrt. URLs, Konten und Zugangsdaten bleiben in ENV.
+
+Bei pausiertem Zustand prüft Docker weiterhin die tatsächlichen Verbindungen
+und Kompatibilität, aber nicht das Alter des letzten erfolgreichen Syncs;
+ohne zuvor erfolgreichen Durchlauf bleibt der Healthcheck negativ.
+Die Verlaufsspeicherung ist unabhängig von Gotify. Titel/Feldnamen sind
+standardmäßig nicht gespeichert. Abschalten der Option ändert neue Berichte,
+nicht ältere; alte Verlaufstage können bei gestopptem Container gelöscht
+werden. Konfiguration, Pause und Verlauf bleiben im bestehenden Host-Mount.
+Konfliktauflösung, Archiv-Wiederherstellung im UI, Quarantäneverwaltung und
+Einrichtungsassistent sind für 0.2.1 vorgesehen.
+
+Neu ab 0.2.0: Bei aktivierten Feldänderungen werden zusätzlich begrenzte
+Vorher-/Nachher-Werte für bekannte Termin-, Prioritäts-, Status- und
+Zeitschätzungsfelder gezeigt, soweit sie eindeutig ermittelt werden können.
+Freitext, Beschreibungen, IDs und Zugangsdaten sind davon ausgeschlossen.
+
+Falls ein GitHub-Push keinen Release-Lauf auslöst, kann der Workflow
+„TaskNotes Bridge test and publish” auf dem Branch `tasknotes-webdav`
+manuell gestartet werden; optional nimmt `release_commit` die vollständige
+Commit-SHA einer älteren Version auf diesem Branch entgegen. Die Pipeline
+testet und baut genau diesen Stand und veröffentlicht nur bei Erfolg.

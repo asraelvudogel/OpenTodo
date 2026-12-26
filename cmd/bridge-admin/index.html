@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="de">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>TaskNotes Bridge</title><link rel="stylesheet" href="app.css"><script defer src="app.js"></script></head>
+<body>
+<header><div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="currentColor"/><path d="M9 15h15l-4-4m4 10H9l4 4" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><div><h1>TaskNotes Bridge</h1><span>OpenTodo · Nextcloud</span></div></div><div class="headright"><span id="version"></span><button id="theme" class="secondary" aria-label="Farbschema umschalten">◐</button></div></header>
+<div class="shell">
+<nav aria-label="Hauptnavigation"><button class="nav active" data-tab="dashboard">Übersicht</button><button class="nav" data-tab="history">Sync-Verlauf</button><button class="nav" data-tab="settings">Einstellungen</button><button class="nav" data-tab="connections">Verbindungen</button></nav>
+<main>
+<div id="notice" role="status" hidden></div>
+<section id="dashboard" class="panel">
+<div class="section-top"><div><h2>Übersicht</h2><p id="subtitle">Warte auf den ersten Sync.</p></div><span id="health" class="pill">Warte</span></div>
+<div class="actions"><button id="sync">Jetzt synchronisieren</button><button id="dry-run" class="secondary">Dry-Run</button><button id="pause" class="secondary">Pausieren</button></div>
+<div class="metrics" id="metrics"></div>
+<div class="split">
+<article><h3>Letzter Durchlauf</h3><dl id="latest"></dl></article>
+<article><h3>Systemstatus</h3><dl id="system"></dl></article>
+</div>
+<article><div class="section-top"><h3>Letzte Änderungen</h3><button data-tab="history" class="secondary small">Verlauf öffnen</button></div><div id="recent" class="change-list"></div></article>
+</section>
+<section id="history" class="panel" hidden>
+<div class="section-top"><div><h2>Sync-Verlauf</h2><p>Die letzten 250 abgeschlossenen Versuche.</p></div><button id="refresh" class="secondary">Aktualisieren</button></div>
+<div class="filters"><label>Log-Level <select id="level-filter"><option value="">Alle</option><option>ERROR</option><option>WARNING</option><option>INFO</option><option>DEBUG</option><option>TRACE</option></select></label><label>Suche <input id="search" placeholder="Titel, Status…"></label><label class="checkbox"><input type="checkbox" id="changed-only"> Nur Änderungen</label></div>
+<div class="history-list" id="history-list"></div>
+</section>
+<section id="settings" class="panel" hidden><div class="section-top"><div><h2>Einstellungen</h2><p>ENV-gesteuerte Werte sind gesperrt. Änderungen gelten ab dem nächsten Durchlauf.</p></div><button id="save">Speichern</button></div><div id="setting-groups"></div></section>
+<section id="connections" class="panel" hidden><div class="section-top"><div><h2>Verbindungen</h2><p>Test über den Scheduler, ohne Aufgabenänderungen. Gotify erhält eine Testnachricht.</p></div><button id="test">Verbindungen testen</button></div><article><dl id="connection-list"></dl><p id="test-time"></p></article><article><h3>Verbindungskonfiguration</h3><p>URLs und Zugangsdaten werden ausschließlich über die Docker-Konfiguration verwaltet und hier nicht angezeigt.</p></article></section>
+</main></div>
+<footer>TaskNotes Bridge · Administration</footer>
+</body></html>

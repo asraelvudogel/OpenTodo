@@ -7,7 +7,7 @@
   "properties": {
     "bridge": {"type": "object", "description": "WebDAV-only structured sync diagnostics", "properties": {
       "active": {"type":"integer"}, "archived":{"type":"integer"}, "removed":{"type":"integer"}, "archive_warning":{"type":"boolean"},
-      "changes":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string"},"direction":{"type":"string"},"title":{"type":"string"},"fields":{"type":"array","items":{"type":"string"}}}}}
+      "changes":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string"},"direction":{"type":"string"},"title":{"type":"string"},"fields":{"type":"array","items":{"type":"string"}},"details":{"type":"array","items":{"type":"object","properties":{"field":{"type":"string"},"before":{"type":"string"},"after":{"type":"string"}}}}}}}
     }},
     "compatibility": {"type": "integer", "description": "1 for an empty-operation API compatibility check, not a sync"},
     "quarantined": {"type": "integer", "description": "tracked TaskNotes held without mutation due to invalid identity"},

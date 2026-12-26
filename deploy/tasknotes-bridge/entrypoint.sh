@@ -8,7 +8,7 @@ mkdir -p /data/bridge
 . /compatibility.sh
 . /gotify.sh
 . /observability.sh
-observability_config || { echo "Invalid LOG_LEVEL or GOTIFY_LOG_LEVEL" >&2; exit 2; }
+. /admin.sh
 exec 9>>/data/sync.lock
 if [ "$#" -gt 0 ]; then
   flock -n 9 || exit 1
@@ -23,7 +23,8 @@ status=/data/bridge/health.json
 out=$(mktemp)
 err=$(mktemp)
 event=$(mktemp)
-trap 'rm -f "$out" "$err" "$event"' EXIT
+admin_init || { echo "Bridge admin initialization failed" >&2; exit 2; }
+trap 'admin_stop; rm -f "$out" "$err" "$event"' EXIT
 last=0
 last_real=0
 failures=0
@@ -39,6 +40,22 @@ fi
 mode=sync
 case "$(printf %s "${TASKNOTES_DRY_RUN:-false}" | tr "[:upper:]" "[:lower:]" | tr -d "[:space:]")" in true|TRUE|1|yes|YES|on|ON) mode=dry-run;; esac
 while :; do
+  if ! admin_read_settings; then
+    echo "Bridge: invalid administration settings; refusing to sync" >&2
+    # Change health metadata only. Never touch the task state or journal.
+    if [ -r "$status" ]; then
+      jq -c '.reason="configuration" | .last_attempt=now|.last_attempt|=floor' "$status" > "$status.tmp" && mv -f "$status.tmp" "$status" || true
+    fi
+    sleep 5 & wait $!
+    continue
+  fi
+  mode=sync
+  if truthy "$TASKNOTES_DRY_RUN"; then mode=dry-run; fi
+  # Do not consume a queued request before the existing sync lease is held.
+  if [ -e "$admin_dir/admin-paused.json" ] && [ ! -e "$admin_dir/admin-request.json" ]; then
+    admin_wait 1
+    continue
+  fi
   started=$(date +%s)
   reason=ok
   conflicts=0
@@ -51,18 +68,31 @@ while :; do
   gate_ok=false
   compat_state=blocked; compat_detail="sync lock busy"; compat_key=; compat_version=; compat_sha=
   if flock -n 9; then
+    admin_take_request
+    if [ "$admin_action" = test ]; then
+      admin_running test || true
+      admin_test || echo "Bridge: connection test could not be recorded" >&2
+      rm -f "$admin_dir/admin-running.json"
+      flock -u 9
+      # Keep the cadence. Paused mode remains paused.
+      admin_wait 1
+      continue
+    fi
+    if [ "$admin_action" = dry-run ]; then mode=dry-run; fi
+    admin_running "$mode" || true
     if compat_gate; then gate_ok=true
     else printf 'Bridge compatibility blocked: %s\n' "$compat_detail" > "$err"; fi
   else
     echo "Bridge sync lock busy; retrying after interval" >&2
-    sleep "$interval" & wait $!
+    sleep 5 & wait $!
     continue
   fi
   sync_rc=1
   report_ok=false
   if [ "$gate_ok" = true ]; then
     sync_rc=0
-    ot --json vault webdav >"$out" 2>"$err" || sync_rc=$?
+    if [ "$mode" = dry-run ]; then TASKNOTES_DRY_RUN=true ot --json vault webdav >"$out" 2>"$err" || sync_rc=$?
+    else TASKNOTES_DRY_RUN=false ot --json vault webdav >"$out" 2>"$err" || sync_rc=$?; fi
   fi
   if [ "$sync_rc" = 0 ] && jq -e 'type == "object" and ([.tasks,.created,.updated,.trashed,.written,.conflicts,.cursor] | all(type=="number" and .>=0 and floor==.)) and ((.quarantined // 0)|type=="number" and .>=0 and floor==.) and has("warnings") and (.warnings==null or ((.warnings|type)=="array" and all(.warnings[]; type=="string")))' "$out" >/dev/null; then
     report_ok=true
@@ -135,14 +165,16 @@ while :; do
   mv -f "$status.tmp" "$status"
   previous_reason=$reason
   previous_digest=$digest
+  rm -f "$admin_dir/admin-running.json"
   flock -u 9
   # Notification bookkeeping is deliberately outside the sync lock. It must
   # never fail an otherwise completed cycle or alter compatibility approval.
   if cycle_event; then
+    admin_record || echo "Bridge: history unavailable (sync unaffected)" >&2
     log_cycle || echo "Bridge: cycle log unavailable" >&2
     gt_sent=false
     gotify_update || echo "Bridge Gotify: configuration or notification state unavailable (sync unaffected)" >&2
     gotify_cycle_summary || echo "Bridge Gotify: cycle notification failed (sync unaffected)" >&2
   else echo "Bridge: structured cycle report unavailable (sync unaffected)" >&2; fi
-  sleep "$interval" & wait $!
+  admin_wait "$interval"
 done

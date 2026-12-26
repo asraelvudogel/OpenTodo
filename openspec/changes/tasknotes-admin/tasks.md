@@ -1,0 +1,3 @@
+- [x] Implement authenticated API and tests (go test ./cmd/bridge-admin).
+- [x] Integrate serialized controls, configurable history and settings into the loop (shell regressions).
+- [x] Build and document optional responsive admin interface.
