@@ -7,7 +7,7 @@ COPY cmd/ot/ cmd/ot/
 COPY cmd/bridge-admin/ cmd/bridge-admin/
 COPY internal/ internal/
 COPY skills/ skills/
-ARG BRIDGE_VERSION=0.2.1
+ARG BRIDGE_VERSION=0.2.2
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=tasknotes-bridge-v${BRIDGE_VERSION}" -o /ot ./cmd/ot
 
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /bridge-admin ./cmd/bridge-admin
@@ -17,6 +17,8 @@ RUN apk add --no-cache ca-certificates tzdata util-linux jq curl su-exec && addg
 COPY --from=build /ot /usr/local/bin/ot
 COPY --from=build /bridge-admin /usr/local/bin/bridge-admin
 COPY deploy/tasknotes-bridge/bootstrap.sh /bootstrap.sh
+COPY deploy/tasknotes-bridge/config.sh /config.sh
+COPY deploy/tasknotes-bridge/storage.sh /storage.sh
 COPY deploy/tasknotes-bridge/entrypoint.sh /entrypoint.sh
 COPY deploy/tasknotes-bridge/healthcheck.sh /healthcheck.sh
 COPY deploy/tasknotes-bridge/compatibility.sh /compatibility.sh
@@ -27,7 +29,7 @@ COPY deploy/tasknotes-bridge/admin.sh /admin.sh
 COPY deploy/tasknotes-bridge/UPSTREAM_VERSION /usr/local/share/tasknotes-bridge/upstream-version
 RUN sha256sum /usr/local/bin/ot | cut -d ' ' -f 1 > /usr/local/share/tasknotes-bridge/ot.sha256
 RUN chmod 755 /bootstrap.sh /entrypoint.sh /healthcheck.sh
-ENV OPENTODO_CONFIG=/data/config.json TZ=Europe/Berlin PUID=1000 PGID=1000
+ENV OPENTODO_CONFIG=/data/config.json
 EXPOSE 8081
 HEALTHCHECK --interval=30s --timeout=20s --start-period=5m --retries=3 CMD ["/bootstrap.sh", "--healthcheck"]
 ENTRYPOINT ["/bootstrap.sh"]

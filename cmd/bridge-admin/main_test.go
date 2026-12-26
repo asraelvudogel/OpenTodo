@@ -91,7 +91,7 @@ func TestAdministration(t *testing.T) {
 	if strings.Contains(w.Body.String(), "secret") || strings.Contains(w.Body.String(), "private-gotify") || strings.Contains(w.Body.String(), "private-ntfy") || strings.Contains(w.Body.String(), "private-topic") {
 		t.Fatal("secrets leaked")
 	}
-	if !strings.Contains(w.Body.String(), `"ntfy_configured":true`) || !strings.Contains(w.Body.String(), `"version":"0.2.1"`) {
+	if !strings.Contains(w.Body.String(), `"ntfy_configured":true`) || !strings.Contains(w.Body.String(), `"version":"0.2.2"`) {
 		t.Fatal("ntfy configuration or version missing")
 	}
 	if err := os.Mkdir(a.path("history"), 0700); err != nil {

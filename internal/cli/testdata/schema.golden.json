@@ -3210,7 +3210,7 @@
     },
     {
       "name": "vault webdav",
-      "summary": "sync individual TaskNotes files via configured WebDAV",
+      "summary": "sync individual TaskNotes files via configured WebDAV or local vault",
       "args": [],
       "flags": [
         {
@@ -3229,6 +3229,11 @@
           "name": "compatibility-check",
           "type": "bool",
           "description": "check the server sync contract without task or WebDAV writes"
+        },
+        {
+          "name": "storage-check",
+          "type": "bool",
+          "description": "check local vault configuration without writes"
         }
       ],
       "writes": true,

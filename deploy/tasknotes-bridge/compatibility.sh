@@ -13,8 +13,8 @@ compat_fail() { compat_detail=$1; compat_state=blocked; return 1; }
 
 compat_identity() {
   compat_key=; compat_version=; compat_sha=
-  case "$compat_mode" in auto|strict|warn) ;; *) compat_fail "Invalid OT_COMPATIBILITY_MODE"; return 1;; esac
-  case "$compat_recheck" in ''|0*|*[!0-9]*) compat_fail "Invalid OT_COMPATIBILITY_RECHECK_SECONDS"; return 1;; esac
+  case "$compat_mode" in auto|strict|warn) ;; *) compat_fail "Invalid BRIDGE_COMPATIBILITY_MODE"; return 1;; esac
+  case "$compat_recheck" in ''|0*|*[!0-9]*) compat_fail "Invalid BRIDGE_COMPATIBILITY_RECHECK_SECONDS"; return 1;; esac
   [ "${#compat_recheck}" -le 8 ] && [ "$compat_recheck" -ge 60 ] || { compat_fail "Compatibility recheck interval must be at least 60 seconds"; return 1; }
   [ -n "${OPENTODO_URL:-}" ] && [ -n "${OPENTODO_TOKEN:-}" ] || { compat_fail "OpenTodo URL/token missing"; return 1; }
   cli=$(command -v ot) || { compat_fail "ot CLI missing"; return 1; }

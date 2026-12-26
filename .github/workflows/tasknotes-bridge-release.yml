@@ -49,7 +49,9 @@ jobs:
             go build -trimpath ./cmd/bridge-admin
           fi
       - run: sh deploy/tasknotes-bridge/test-health.sh
-      - run: docker compose --env-file deploy/tasknotes-bridge/.env.example -f deploy/tasknotes-bridge/dockhand-compose.yml config --quiet
+      - run: docker compose --env-file deploy/tasknotes-bridge/.env.example -f deploy/tasknotes-bridge/docker-compose.yml config --quiet
+      - run: BRIDGE_VAULT_HOST_PATH=/tmp docker compose --env-file deploy/tasknotes-bridge/.env.example -f deploy/tasknotes-bridge/docker-compose.yml -f deploy/tasknotes-bridge/docker-compose.local.yml config --quiet
+      - run: sh deploy/tasknotes-bridge/test-config.sh
       - name: Official server compatibility and archive lifecycle
         run: |
           set -eu
@@ -132,4 +134,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "bridge-v$VERSION" --target "$(git rev-parse HEAD)" --title "TaskNotes Bridge $VERSION" --notes "Tested against OpenTodo $(cat deploy/tasknotes-bridge/UPSTREAM_VERSION). Image: ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:$VERSION. Follow Dockhand instructions; no automatic deployment." --prerelease --latest=false
+          gh release create "bridge-v$VERSION" --target "$(git rev-parse HEAD)" --title "TaskNotes Bridge $VERSION" --notes "Tested against OpenTodo $(cat deploy/tasknotes-bridge/UPSTREAM_VERSION). Image: ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:$VERSION. See the Quick Start in deploy/tasknotes-bridge/README.md. No automatic deployment." --prerelease --latest=false

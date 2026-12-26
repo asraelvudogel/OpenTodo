@@ -6,13 +6,14 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/data/bridge/.opentodo" "$tmp/bin" "$tmp/image"
 # Test the deployed code, with only absolute container paths redirected.
 sed -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/usr/local/share/tasknotes-bridge@$tmp/image@g" "$here/compatibility.sh" > "$tmp/compat"
-sed -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/compatibility.sh@$tmp/compat@g" "$here/healthcheck.sh" > "$tmp/health"
+sed -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/compatibility.sh@$tmp/compat@g" -e "s@/storage.sh@$tmp/storage@g" "$here/healthcheck.sh" > "$tmp/health"
 sed -e "s@/data/bridge@$tmp/data/bridge@g" "$here/gotify.sh" > "$tmp/gotify"
 sed -e "s@/data/bridge@$tmp/data/bridge@g" "$here/notifications.sh" > "$tmp/notifications"
 cp "$here/observability.sh" "$tmp/observability"
+cp "$here/storage.sh" "$tmp/storage"
 sed -e "s@/data/bridge@$tmp/data/bridge@g" "$here/admin.sh" > "$tmp/admin"
 printf "\nadmin_wait() { :; }\n" >> "$tmp/admin"
-sed -e "s@/admin.sh@$tmp/admin@g" -e "s@/observability.sh@$tmp/observability@g" -e "s@/gotify.sh@$tmp/gotify@g" -e "s@/notifications.sh@$tmp/notifications@g" -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/data/sync.lock@$tmp/data/sync.lock@g" -e "s@/compatibility.sh@$tmp/compat@g" \
+sed -e "s@/admin.sh@$tmp/admin@g" -e "s@/observability.sh@$tmp/observability@g" -e "s@/gotify.sh@$tmp/gotify@g" -e "s@/notifications.sh@$tmp/notifications@g" -e "s@/data/bridge@$tmp/data/bridge@g" -e "s@/data/sync.lock@$tmp/data/sync.lock@g" -e "s@/compatibility.sh@$tmp/compat@g" -e "s@/storage.sh@$tmp/storage@g" \
   -e 's/while :; do/for cycle in 1; do/' -e '/admin_wait "\$interval"/d' "$here/entrypoint.sh" > "$tmp/entry"
 cat > "$tmp/bin/curl" <<'MOCK'
 #!/bin/sh
@@ -43,6 +44,7 @@ cat > "$tmp/bin/ot" <<'MOCK'
 #!/bin/sh
 case "$*" in
   schema) echo schema >> "$CALLS"; [ "${TEST_BAD_SCHEMA:-0}" = 0 ] && cat "$SCHEMA" || echo '{}';;
+  *--storage-check*) [ "${TEST_LOCAL_DOWN:-0}" = 0 ];;
   *--compatibility-check*) echo probe >> "$CALLS"
     [ "${TEST_BAD_PROBE:-0}" = 0 ] || exit 1
     echo '{"compatibility":1,"written":0,"created":0,"updated":0,"trashed":0,"conflicts":0}';;
@@ -81,6 +83,10 @@ assert_reason(){ jq -e --arg reason "$1" '.reason==$reason' "$status" >/dev/null
 record(){ jq --arg reason "$1" --argjson last "$2" --argjson fails "$3" '. + {reason:$reason,last_success:$last,consecutive_failures:$fails}' "$status" > "$status.tmp"; mv "$status.tmp" "$status"; }
 entry
 check
+BRIDGE_STORAGE=local TEST_DAV_CODE=401 sh "$tmp/health"
+if BRIDGE_STORAGE=local TEST_LOCAL_DOWN=1 sh "$tmp/health"; then
+  echo "Missing local vault reported healthy" >&2; exit 1
+fi
 [ "$(count probe)" = 1 ] && [ "$(count sync)" = 1 ]
 entry
 [ "$(count probe)" = 1 ] && [ "$(count sync)" = 2 ]

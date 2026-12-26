@@ -24,6 +24,7 @@ type DAV struct {
 	Root, SettingsURL, Username, Password string
 	ArchiveURL                            string
 	exclude                               string
+	local                                 *localVault
 	Client                                *http.Client
 	// Only for loopback test servers. Real connections require HTTPS.
 	allowHTTP bool
@@ -42,6 +43,9 @@ func (d DAV) parse(raw string) (*url.URL, error) {
 	return u, nil
 }
 func (d DAV) request(ctx context.Context, method, raw string, body []byte, headers map[string]string) (*http.Response, error) {
+	if d.local != nil {
+		return d.local.mutate(ctx, method, raw, body, headers)
+	}
 	u, err := d.parse(raw)
 	if err != nil {
 		return nil, err
@@ -138,6 +142,9 @@ func strongETag(e string) bool {
 	return true
 }
 func (d DAV) get(ctx context.Context, raw string) (davFile, bool, error) {
+	if d.local != nil {
+		return d.local.get(raw)
+	}
 	r, err := d.request(ctx, "GET", raw, nil, nil)
 	if err != nil {
 		return davFile{}, false, err
@@ -298,6 +305,9 @@ func (d DAV) readInventoryTask(ctx context.Context, raw, listed string) (davFile
 }
 
 func (d DAV) snapshot(ctx context.Context) (davSnapshot, error) {
+	if d.local != nil {
+		return d.local.snapshot(ctx, d)
+	}
 	out := davSnapshot{}
 	entries := 0
 	var total int
@@ -581,18 +591,24 @@ func (o DAVOptions) publish(ctx context.Context, j davJournal, raw []byte) error
 // last; an interrupted publish resumes before the next snapshot.
 func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 	if o.Sync.ReadOnly {
-		return nil, fmt.Errorf("WebDAV mode supports dry-run, not read-only")
+		return nil, fmt.Errorf("bridge mode supports dry-run, not read-only")
 	}
 	if o.Sync.MaxDeletes < 0 {
 		return nil, fmt.Errorf("invalid deletion limit")
 	}
-	if o.DAV.Username == "" || o.DAV.Password == "" || o.DataDir == "" || o.UserID == "" {
+	if (o.DAV.local == nil && (o.DAV.Username == "" || o.DAV.Password == "")) || o.DataDir == "" || o.UserID == "" {
 		return nil, fmt.Errorf("missing required bridge configuration")
 	}
 	if _, err := o.DAV.parse(o.DAV.Root); err != nil {
 		return nil, err
 	}
+	if o.DAV.local != nil {
+		o.DAV.local.writable = !o.Sync.DryRun
+	}
 	if !o.Sync.DryRun {
+		if err := o.DAV.checkLocalWritable(ctx); err != nil {
+			return nil, err
+		}
 		if err := os.MkdirAll(o.DataDir, 0700); err != nil {
 			return nil, err
 		}

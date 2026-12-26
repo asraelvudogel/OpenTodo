@@ -1,0 +1,3 @@
+- [x] Implement local storage adapter and regression tests.
+- [x] Normalize canonical variables and add health/admin checks; test legacy and new configuration.
+- [x] Update deployment examples, configuration reference and release notes; run documentation checks.

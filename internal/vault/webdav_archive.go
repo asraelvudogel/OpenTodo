@@ -62,15 +62,17 @@ func (d DAV) resolveArchive(settings []byte) (string, error) {
 			return "", fmt.Errorf("archive URL outside configured vault")
 		}
 	}
-	// Check DAV account even if settings file is not configured.
-	for _, p := range []string{rp, ap} {
-		if !strings.Contains(p, "/dav/files/") {
-			return "", fmt.Errorf("archive mode requires Nextcloud DAV files URL")
+	// When the server exposes account-scoped DAV paths, retain the account
+	// fence. Other standards-compliant servers need not use that URL layout.
+	account := func(p string) string {
+		_, tail, ok := strings.Cut(p, "/dav/files/")
+		if !ok {
+			return ""
 		}
+		return strings.SplitN(tail, "/", 2)[0]
 	}
-	account := func(p string) string { return strings.SplitN(strings.SplitN(p, "/dav/files/", 2)[1], "/", 2)[0] }
 	if account(rp) != account(ap) {
-		return "", fmt.Errorf("archive URL targets another Nextcloud account")
+		return "", fmt.Errorf("archive URL targets another WebDAV account")
 	}
 	a.Path = ap + "/"
 	a.RawPath = ""

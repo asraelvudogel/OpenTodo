@@ -6,6 +6,7 @@ case "$interval" in ''|*[!0-9]*) echo "Invalid sync interval" >&2; exit 2;; esac
 [ "$interval" -ge 5 ] || exit 2
 mkdir -p /data/bridge
 . /compatibility.sh
+. /storage.sh
 . /gotify.sh
 . /notifications.sh
 . /observability.sh
@@ -17,6 +18,7 @@ if [ "$#" -gt 0 ]; then
     case "$arg" in --server|--server=*|-server|-server=*|--profile|--profile=*|-profile|-profile=*|--workspace|--workspace=*|-workspace|-workspace=*) echo "Manual server/profile/workspace overrides bypass configured compatibility identity; use environment configuration instead" >&2; exit 2;; esac
   done
   if ! compat_gate; then echo "Bridge compatibility blocked: $compat_detail" >&2; exit 1; fi
+  export TASKNOTES_DRY_RUN="${TASKNOTES_DRY_RUN:-true}"
   exec ot vault webdav "$@"
 fi
 trap 'exit 0' TERM INT

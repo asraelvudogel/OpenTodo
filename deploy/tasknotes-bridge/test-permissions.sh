@@ -75,3 +75,13 @@ docker run --rm --read-only --tmpfs /tmp:mode=1777,size=32m --cap-drop ALL --use
     -v "$here/../../internal/cli/testdata/schema.golden.json:/schema.json:ro" \
     -v "$tmp/curl:/usr/bin/curl:ro" -v "$tmp/ot:/usr/local/bin/ot:ro" "$image" --dry-run
 echo "Container identity and ownership migration regressions passed"
+mkdir -p "$tmp/vault/TaskNotes/Tasks" "$tmp/vault/.obsidian/plugins/tasknotes"
+printf '{}' > "$tmp/vault/.obsidian/plugins/tasknotes/data.json"
+chmod -R a+rX "$tmp/vault"
+chmod o+x "$tmp"
+docker run --rm --user 1000:1000 --entrypoint ot -e BRIDGE_STORAGE=local \
+  -v "$tmp/vault:/vault:ro" "$image" vault webdav --storage-check
+if docker run --rm --user 1000:1000 --entrypoint ot -e BRIDGE_STORAGE=local "$image" vault webdav --storage-check; then
+  echo "Missing bind mount accepted" >&2; exit 1
+fi
+echo "Local vault mount probe passed"

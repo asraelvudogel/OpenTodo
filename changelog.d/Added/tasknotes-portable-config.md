@@ -1,0 +1,1 @@
+TaskNotes Bridge 0.2.2 adds a local bind-mounted Vault backend alongside HTTPS WebDAV, canonical BRIDGE_ configuration names (legacy aliases retained), and a shorter provider-neutral quick start and environment reference.

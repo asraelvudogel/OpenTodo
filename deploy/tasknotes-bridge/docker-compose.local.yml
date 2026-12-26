@@ -1,0 +1,11 @@
+services:
+  tasknotes-bridge:
+    environment:
+      BRIDGE_STORAGE: local
+      BRIDGE_VAULT_PATH: /vault
+    volumes:
+      - type: bind
+        source: ${BRIDGE_VAULT_HOST_PATH:?Set BRIDGE_VAULT_HOST_PATH to your existing vault directory}
+        target: /vault
+        bind:
+          create_host_path: false

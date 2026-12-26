@@ -3,6 +3,7 @@
 # network probe runs as root. The root filesystem may be read-only.
 set -eu
 umask 077
+. /config.sh
 die() { echo "Bridge permissions: $*" >&2; exit 2; }
 validate_id() {
   case "$2" in ''|0*|*[!0-9]*) die "$1 must be an integer from 1 to 2147483647";; esac
@@ -10,15 +11,21 @@ validate_id() {
 }
 uid="${PUID:-1000}"
 gid="${PGID:-1000}"
-validate_id PUID "$uid"
-validate_id PGID "$gid"
-export HOME=/data
+validate_id BRIDGE_PUID "$uid"
+validate_id BRIDGE_PGID "$gid"
+export HOME=/data PUID="$uid" PGID="$gid"
+if [ "$BRIDGE_STORAGE" = local ]; then
+  mount_path="${BRIDGE_VAULT_PATH:-/vault}"
+  case "$mount_path" in /*) ;; *) die "BRIDGE_VAULT_PATH must be absolute";; esac
+  resolved=$(realpath "$mount_path") || die "local vault mount missing"
+  case "$resolved" in /|/data|/data/*) die "Vault must be mounted separately from /data";; esac
+fi
 as_bridge() {
   if [ "$(id -u)" = 0 ]; then
     exec su-exec "$uid:$gid" "$@"
   fi
   [ "$(id -u)" = "$uid" ] && [ "$(id -g)" = "$gid" ] ||
-    die "non-root container user does not match PUID=$uid PGID=$gid"
+    die "non-root container user does not match BRIDGE_PUID=$uid BRIDGE_PGID=$gid"
   exec "$@"
 }
 # The Docker healthcheck runs independently of PID 1; never repair or create
@@ -41,5 +48,5 @@ if [ "$(id -u)" = 0 ]; then
   su-exec "$uid:$gid" sh -ec '[ -w /data ] && [ -w /data/bridge ]' ||
     die "/data or /data/bridge is not writable by $uid:$gid"
 fi
-echo "Bridge running with PUID=$uid PGID=$gid" >&2
+echo "Bridge running with BRIDGE_PUID=$uid BRIDGE_PGID=$gid" >&2
 as_bridge /entrypoint.sh "$@"

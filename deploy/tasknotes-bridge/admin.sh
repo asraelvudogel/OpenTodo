@@ -89,11 +89,7 @@ admin_test() {
   ot_result=failed dav_result=failed gotify_result=disabled ntfy_result=disabled
   if compat_identity && compat_strict && result=$(timeout 90 ot --json vault webdav --compatibility-check 2>/dev/null) &&
     printf %s "$result" | jq -e '.compatibility==1 and .created==0 and .updated==0 and .trashed==0' >/dev/null; then ot_result=ok; fi
-  pass="${WEBDAV_PASSWORD:-}"
-  if [ -n "${WEBDAV_PASSWORD_FILE:-}" ]; then pass=$(cat "$WEBDAV_PASSWORD_FILE" 2>/dev/null) || pass=; fi
-  # Read-only PROPFIND to the configured collection. Never print URL/response.
-  code=$(curl --proto =https --silent --max-time 8 -o /dev/null -w '%{http_code}' --user "${WEBDAV_USERNAME:-}:$pass" -X PROPFIND -H 'Depth: 0' -H 'Content-Type: application/xml' --data '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>' "${WEBDAV_TASKS_URL:-}" 2>/dev/null) || code=
-  [ "$code" != 207 ] || dav_result=ok
+  if storage_probe; then dav_result=ok; fi
   if [ -n "${GOTIFY_URL:-}" ]; then
     gotify_result=failed
     if gotify_send "TaskNotes Bridge: test" "Connection test requested in the administration interface." 0; then gotify_result=ok; fi
@@ -102,7 +98,7 @@ admin_test() {
     ntfy_result=failed
     if ntfy_send "TaskNotes Bridge: test" "Connection test requested in the administration interface." 0; then ntfy_result=ok; fi
   fi
-  jq -nc --argjson time "$(date +%s)" --arg opentodo "$ot_result" --arg webdav "$dav_result" --arg gotify "$gotify_result" --arg ntfy "$ntfy_result" '{time:$time,opentodo:$opentodo,webdav:$webdav,gotify:$gotify,ntfy:$ntfy}' > "$admin_dir/admin-test.tmp" &&
+  jq -nc --argjson time "$(date +%s)" --arg opentodo "$ot_result" --arg webdav "$dav_result" --arg storage "${BRIDGE_STORAGE:-webdav}" --arg gotify "$gotify_result" --arg ntfy "$ntfy_result" '{time:$time,opentodo:$opentodo,webdav:$webdav,storage:$storage,gotify:$gotify,ntfy:$ntfy}' > "$admin_dir/admin-test.tmp" &&
     mv -f "$admin_dir/admin-test.tmp" "$admin_dir/admin-test.json"
 }
 admin_record() {
