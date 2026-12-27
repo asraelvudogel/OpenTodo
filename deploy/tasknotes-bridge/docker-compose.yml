@@ -18,7 +18,7 @@ services:
       timeout: 5s
       retries: 3
   tasknotes-bridge:
-    image: ${BRIDGE_IMAGE:-ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.2}
+    image: ${BRIDGE_IMAGE:-ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.3.0}
     deploy:
       replicas: ${BRIDGE_REPLICAS:-0}
     restart: unless-stopped
@@ -82,6 +82,9 @@ services:
       BRIDGE_OBSIDIAN_VAULT_NAME: ${BRIDGE_OBSIDIAN_VAULT_NAME:-${OBSIDIAN_VAULT_NAME:-}}
       BRIDGE_TASKNOTES_IMPORT_ORPHANS: ${BRIDGE_TASKNOTES_IMPORT_ORPHANS:-${TASKNOTES_IMPORT_ORPHANS:-false}}
       BRIDGE_TASKNOTES_DRY_RUN: ${BRIDGE_TASKNOTES_DRY_RUN:-${TASKNOTES_DRY_RUN:-}}
+      BRIDGE_DELETE_PROTECTION: ${BRIDGE_DELETE_PROTECTION:-}
+      BRIDGE_DELETE_MAX_COUNT: ${BRIDGE_DELETE_MAX_COUNT:-}
+      BRIDGE_DELETE_MAX_PERCENT: ${BRIDGE_DELETE_MAX_PERCENT:-}
       BRIDGE_TASKNOTES_MAX_DELETES: ${BRIDGE_TASKNOTES_MAX_DELETES:-${TASKNOTES_MAX_DELETES:-}}
       BRIDGE_SYNC_INTERVAL_SECONDS: ${BRIDGE_SYNC_INTERVAL_SECONDS:-${SYNC_INTERVAL_SECONDS:-}}
       BRIDGE_TZ: ${BRIDGE_TZ:-${TZ:-Europe/Berlin}}

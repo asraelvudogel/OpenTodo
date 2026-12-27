@@ -42,6 +42,7 @@ type Options struct {
 	// MaxDeletes caps destructive actions per run in TaskNotes-only mode.
 	MaxDeletes    int
 	ArchivePolicy *ArchivePolicy
+	DeletionPolicy *DeletionPolicy
 	Dir           string
 	Transport     Transport
 	// Crypter opens and seals content values; nil for an account without
@@ -72,6 +73,8 @@ type Options struct {
 	// than the read) makes it false: the run pushes and writes nothing and the
 	// next one reads the whole save.
 	Settled func() bool
+	// VerifyPurgeAbsence rechecks a single missing archive resource immediately before a native purge.
+	VerifyPurgeAbsence func(string) error
 }
 
 // Event is one line of the sync's output.
@@ -116,6 +119,7 @@ func (r *Report) warn(format string, args ...any) {
 // engine is one run of a sync.
 type engine struct {
 	previousActive map[string]bool
+	bridgePurges map[string]string
 	o              Options
 	st             *State
 	t              Transport
@@ -262,6 +266,9 @@ func Sync(ctx context.Context, o Options) (*Report, error) {
 		return nil, err
 	}
 	e.matchNotes()
+	if o.TaskNotesOnly {
+		if err := e.prepareBridgePurges(); err != nil { return nil, err }
+	}
 	if !o.ReadOnly {
 		if err := e.merge(); err != nil {
 			return nil, err
@@ -330,6 +337,7 @@ func Sync(ctx context.Context, o Options) (*Report, error) {
 		}
 		e.app.Apply(op)
 	}
+	if err := e.executeBridgePurges(ctx); err != nil { return nil, err }
 	e.staleNotes()
 	if err := e.planNotes(false); err != nil {
 		return nil, err

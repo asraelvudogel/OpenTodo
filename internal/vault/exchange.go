@@ -180,6 +180,10 @@ func (e *engine) absorb(rep Reply) {
 		e.app.Apply(op)
 	}
 	for _, p := range rep.Purged {
+		if e.o.TaskNotesOnly && e.o.DeletionPolicy != nil && p.Entity == "task" && e.st.TaskNotes.Notes[p.EntityID] != "" {
+			if e.st.TaskNotes.PendingPurges == nil { e.st.TaskNotes.PendingPurges = map[string]bool{} }
+			e.st.TaskNotes.PendingPurges[p.EntityID] = true
+		}
 		e.app.Purge(p.Entity, p.EntityID)
 	}
 	if rep.BackfillSeq > 0 {

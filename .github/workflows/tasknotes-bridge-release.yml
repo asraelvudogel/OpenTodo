@@ -52,6 +52,7 @@ jobs:
       - run: docker compose --env-file deploy/tasknotes-bridge/.env.example -f deploy/tasknotes-bridge/docker-compose.yml config --quiet
       - run: BRIDGE_VAULT_HOST_PATH=/tmp docker compose --env-file deploy/tasknotes-bridge/.env.example -f deploy/tasknotes-bridge/docker-compose.yml -f deploy/tasknotes-bridge/docker-compose.local.yml config --quiet
       - run: sh deploy/tasknotes-bridge/test-config.sh
+      - run: sh deploy/tasknotes-bridge/test-directional.sh
       - name: Official server compatibility and archive lifecycle
         run: |
           set -eu
@@ -100,6 +101,7 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
         run: |
           version=$(cat deploy/tasknotes-bridge/VERSION)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -108,6 +110,22 @@ jobs:
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
             echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "minor=${version%.*}" >> "$GITHUB_OUTPUT"
+            rolling=false
+            # An explicitly selected historical build must never move floating tags.
+            if [[ "${{ github.event_name }}" != workflow_dispatch || -z "$RELEASE_COMMIT" ]]; then
+              # Never roll an alias backward when an older queued release completes.
+              newest=$(gh release list --limit 100 --json tagName,isPrerelease --jq '.[] | select(.isPrerelease == false) | .tagName | select(test("^bridge-v[0-9]+\\.[0-9]+\\.[0-9]+$")) | sub("^bridge-v";"")' | sort -V | tail -1)
+              if [[ -z "$newest" || "$(printf '%s\n' "$newest" "$version" | sort -V | tail -1)" == "$version" ]]; then
+                rolling=true
+              fi
+            fi
+            tags="ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:$version"
+            if [[ "$rolling" == true ]]; then
+              tags="$tags,ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:${version%.*},ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:latest"
+            fi
+            echo "rolling=$rolling" >> "$GITHUB_OUTPUT"
+            echo "tags=$tags" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.version.outputs.publish == 'true'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
@@ -127,11 +145,14 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           build-args: BRIDGE_VERSION=${{ steps.version.outputs.version }}
-          tags: ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:${{ steps.version.outputs.version }}
+          tags: ${{ steps.version.outputs.tags }}
           labels: org.opencontainers.image.source=https://github.com/asraelvudogel/OpenTodo
       - if: steps.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
+          ROLLING: ${{ steps.version.outputs.rolling }}
         run: |
-          gh release create "bridge-v$VERSION" --target "$(git rev-parse HEAD)" --title "TaskNotes Bridge $VERSION" --notes "Tested against OpenTodo $(cat deploy/tasknotes-bridge/UPSTREAM_VERSION). Image: ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:$VERSION. See the Quick Start in deploy/tasknotes-bridge/README.md. No automatic deployment." --prerelease --latest=false
+          prerelease=()
+          if [[ "$ROLLING" != true ]]; then prerelease+=(--prerelease); fi
+          gh release create "bridge-v$VERSION" --target "$(git rev-parse HEAD)" --title "TaskNotes Bridge $VERSION" --notes "Tested against OpenTodo $(cat deploy/tasknotes-bridge/UPSTREAM_VERSION). Image: ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:$VERSION. See the Quick Start in deploy/tasknotes-bridge/README.md. No automatic deployment." "${prerelease[@]}" --latest=false

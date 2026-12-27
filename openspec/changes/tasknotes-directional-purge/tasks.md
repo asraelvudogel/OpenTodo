@@ -1,0 +1,3 @@
+- [x] Directional event accounting, filters and notification regression tests.
+- [ ] Purge lifecycle, optional guard and failure/recovery tests.
+- [x] Bilingual configuration and stable image tags; release through existing CI.

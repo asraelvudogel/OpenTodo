@@ -2,7 +2,7 @@
 # The API only writes validated settings and request files. This loop is the
 # sole consumer; the original flock still protects every CLI invocation.
 admin_dir=/data/bridge
-admin_setting_names='SYNC_INTERVAL_SECONDS TASKNOTES_DRY_RUN TASKNOTES_MAX_DELETES ARCHIVE_WARN_COUNT ARCHIVE_WARN_PERCENT ARCHIVE_MAX_COUNT ARCHIVE_MAX_PERCENT LOG_LEVEL LOG_INCLUDE_TASK_TITLES LOG_INCLUDE_FIELD_CHANGES GOTIFY_LOG_LEVEL GOTIFY_NOTIFY_UNCHANGED GOTIFY_INCLUDE_TASK_TITLES GOTIFY_INCLUDE_FIELD_CHANGES GOTIFY_ERROR_AFTER GOTIFY_REMINDER_SECONDS NTFY_LOG_LEVEL NTFY_NOTIFY_UNCHANGED NTFY_INCLUDE_TASK_TITLES NTFY_INCLUDE_FIELD_CHANGES NTFY_ERROR_AFTER NTFY_REMINDER_SECONDS HISTORY_RETENTION_DAYS HISTORY_INCLUDE_TASK_TITLES HISTORY_INCLUDE_FIELD_CHANGES'
+admin_setting_names='SYNC_INTERVAL_SECONDS TASKNOTES_DRY_RUN TASKNOTES_MAX_DELETES DELETE_PROTECTION DELETE_MAX_COUNT DELETE_MAX_PERCENT ARCHIVE_WARN_COUNT ARCHIVE_WARN_PERCENT ARCHIVE_MAX_COUNT ARCHIVE_MAX_PERCENT LOG_LEVEL LOG_INCLUDE_TASK_TITLES LOG_INCLUDE_FIELD_CHANGES GOTIFY_LOG_LEVEL GOTIFY_NOTIFY_UNCHANGED GOTIFY_INCLUDE_TASK_TITLES GOTIFY_INCLUDE_FIELD_CHANGES GOTIFY_ERROR_AFTER GOTIFY_REMINDER_SECONDS NTFY_LOG_LEVEL NTFY_NOTIFY_UNCHANGED NTFY_INCLUDE_TASK_TITLES NTFY_INCLUDE_FIELD_CHANGES NTFY_ERROR_AFTER NTFY_REMINDER_SECONDS HISTORY_RETENTION_DAYS HISTORY_INCLUDE_TASK_TITLES HISTORY_INCLUDE_FIELD_CHANGES'
 admin_init() {
   # Only these non-secret values are copied. ENV retains precedence.
   admin_fixed=$(jq -nc --arg keys "$admin_setting_names" 'env|with_entries(select(.value!="" and (.key as $k|($keys|split(" ")|index($k))!=null)))') || return 1
@@ -17,7 +17,8 @@ admin_stop() { if [ -n "${admin_pid:-}" ]; then kill "$admin_pid" 2>/dev/null ||
 admin_default() {
   case "$1" in
     SYNC_INTERVAL_SECONDS|HISTORY_RETENTION_DAYS) echo 30;;
-    TASKNOTES_DRY_RUN) echo true;;
+    TASKNOTES_DRY_RUN|HISTORY_INCLUDE_TASK_TITLES|HISTORY_INCLUDE_FIELD_CHANGES) echo true;;
+    DELETE_MAX_COUNT|DELETE_MAX_PERCENT) echo 50;;
     TASKNOTES_MAX_DELETES) echo 0;;
     ARCHIVE_WARN_COUNT) echo 10;;
     ARCHIVE_WARN_PERCENT) echo 20;;
@@ -42,7 +43,7 @@ admin_read_settings() {
     [ -n "$value" ] || value=$(admin_default "$name")
     case "$name" in
       LOG_LEVEL|GOTIFY_LOG_LEVEL|NTFY_LOG_LEVEL) value=$(printf %s "$value"|tr '[:lower:]' '[:upper:]'); level_number "$value" >/dev/null || return 1;;
-      *INCLUDE*|GOTIFY_NOTIFY_UNCHANGED|NTFY_NOTIFY_UNCHANGED|TASKNOTES_DRY_RUN)
+      *INCLUDE*|GOTIFY_NOTIFY_UNCHANGED|NTFY_NOTIFY_UNCHANGED|TASKNOTES_DRY_RUN|DELETE_PROTECTION)
         case "$(printf %s "$value"|tr '[:upper:]' '[:lower:]')" in true|yes|1|on) value=true;; false|no|0|off) value=false;; *) return 1;; esac;;
       *)
         case "$value" in ''|*[!0-9]*) return 1;; esac
@@ -52,7 +53,7 @@ admin_read_settings() {
         case "$name" in
           SYNC_INTERVAL_SECONDS) [ "$value" -ge 5 ] && [ "$value" -le 86400 ] || return 1;;
           HISTORY_RETENTION_DAYS) [ "$value" -ge 1 ] && [ "$value" -le 365 ] || return 1;;
-          ARCHIVE_*_PERCENT) [ "$value" -le 100 ] || return 1;;
+          ARCHIVE_*_PERCENT|DELETE_MAX_PERCENT) [ "$value" -le 100 ] || return 1;;
           GOTIFY_ERROR_AFTER|NTFY_ERROR_AFTER) [ "$value" -ge 1 ] && [ "$value" -le 999999 ] || return 1;;
           GOTIFY_REMINDER_SECONDS|NTFY_REMINDER_SECONDS) [ "$value" -le 8640000 ] || return 1;;
           *) [ "$value" -le 20000 ] || return 1;;
@@ -108,7 +109,7 @@ admin_record() {
   level=$(event_level) || return 1
   jq -c --arg titles "$HISTORY_INCLUDE_TASK_TITLES" --arg fields "$HISTORY_INCLUDE_FIELD_CHANGES" --arg level "$level" '
     .level=$level | .change_count=(.changes|length) |
-    .changes=([.changes[]|select(.kind=="archived" or .kind=="removed")]+[.changes[]|select(.kind!="archived" and .kind!="removed")])[:250] |
+    .changes=([.changes[]|select(.kind=="archived" or .kind=="removed" or .kind=="deleted")]+[.changes[]|select(.kind!="archived" and .kind!="removed" and .kind!="deleted")])[:250] |
     .changes |= map(if $titles=="true" then . else del(.title) end | if $fields=="true" then . else del(.fields,.details) end)' "$event" > "$admin_dir/last-cycle.tmp" || return 1
   mv -f "$admin_dir/last-cycle.tmp" "$admin_dir/last-cycle.json" || return 1
   day=$(date -u +%F)

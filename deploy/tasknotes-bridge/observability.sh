@@ -21,7 +21,11 @@ cycle_event() {
      tasks:(.bridge.active // .tasks),tracked:.tasks,created:.created,updated:.updated,trashed:.trashed,written:.written,conflicts:.conflicts,warnings:(.warnings|length),quarantined:(.quarantined//0),cursor:.cursor,
      archived:(.bridge.archived//0),removed:(.bridge.removed//0),archive_warning:(.bridge.archive_warning//false),
      locked:$locked,pending:$pending,next_retry_at:$retry,
-     changes:[(.bridge.changes//[])[] | select(type=="object") | {kind:(.kind//""),direction:(.direction//""),title:((.title//"")|tostring|.[0:300]),fields:[(.fields//[])[]|tostring|.[0:100]],details:[(.details//[])[]|{field:(.field|tostring|.[0:100]),before:(.before|tostring|.[0:100]),after:(.after|tostring|.[0:100])}]}]}' "$out" > "$event"
+     changes:[(.bridge.changes//[])[] | select(type=="object") | {kind:(.kind//""),direction:(.direction//""),title:((.title//"")|tostring|.[0:300]),fields:[(.fields//[])[]|tostring|.[0:100]],details:[(.details//[])[]|{field:(.field|tostring|.[0:100]),before:(.before|tostring|.[0:100]),after:(.after|tostring|.[0:100])}]}]} |
+    def counts($direction): .changes as $changes |
+      reduce ["created","updated","archived","restored","deleted","removed"][] as $kind
+        ({}; .[$kind]=([$changes[]|select(.direction==$direction and .kind==$kind)]|length));
+    .directions = {tasknotes_to_opentodo:counts("TaskNotes → OpenTodo"),opentodo_to_tasknotes:counts("OpenTodo → TaskNotes")}' "$out" > "$event"
   else
     jq -nc --arg reason "$reason" --arg mode "$mode" --arg compatibility "$compat_state" --argjson start "$started" --argjson end "$(date +%s)" --argjson failures "$failures" --argjson locked "$locked" --argjson pending "$pending" --argjson retry "$next_retry" '
     {started:$start,finished:$end,duration_seconds:($end-$start),reason:$reason,mode:$mode,compatibility:$compatibility,success:false,failures:$failures,locked:$locked,pending:$pending,next_retry_at:$retry,changes:[]}' > "$event"
@@ -32,15 +36,19 @@ event_level() {
 }
 event_message() {
   # $1 include titles, $2 include changed field names, $3 trace
-  jq -r --arg titles "$1" --arg fields "$2" --arg trace "$3" '
-  (if .success then "Tasks: \(.tasks) active; \(.created) created, \(.updated) updated, \(.archived) archived, \(.removed) unverified/destructive removals, \(.written) file writes; \(.conflicts) conflicts, \(.warnings) warnings, \(.quarantined) quarantined."
+  jq -r --arg titles "$1" --arg fields "$2" --arg trace "$3" --arg deletionTitles "${4:-false}" '
+  (if .success then "Tasks: \(.tasks) active; \(.written) file writes; \(.conflicts) conflicts, \(.warnings) warnings, \(.quarantined) quarantined."
    else "Sync failed: \(.reason); \(.failures) consecutive failure(s)." end)
+  + (if .directions then
+    "\nTaskNotes → OpenTodo: \(.directions.tasknotes_to_opentodo | "\(.created) created, \(.updated) updated, \(.archived) archived, \(.restored) restored, \(.deleted) permanently deleted, \(.removed) unverified removals")"
+    + "\nOpenTodo → TaskNotes: \(.directions.opentodo_to_tasknotes | "\(.created) created, \(.updated) updated, \(.archived) archived, \(.restored) restored, \(.deleted) permanently deleted, \(.removed) unverified removals")"
+    else "" end)
   + "\nMode: \(.mode) | Status: \(.reason) | Duration: \(.duration_seconds)s"
   + (if .archive_warning then "\nArchive warning: configured count or percentage reached." else "" end)
   + (if $trace=="true" then "\nCursor: \(.cursor // "n/a") | Compatibility: \(.compatibility) | Pending: \(.pending) | Locked: \(.locked) | Next retry: \(.next_retry_at)" else "" end)
-  + (if $titles=="true" or $fields=="true" then
-     (([.changes[] | select(.kind=="archived" or .kind=="removed")]+[.changes[]|select(.kind!="archived" and .kind!="removed")]) as $changes |
-      ([ $changes[:120][] | "\n• \(.kind) (\(.direction))" + (if $titles=="true" and .title!="" then ": "+.title else "" end) + (if $fields=="true" and (.fields|length)>0 then " ["+(.fields|join(", "))+"]" + ([.details[]? | "\n  "+.field+": "+.before+" → "+.after]|join("")) else "" end)]|join("")) +
+  + (if $titles=="true" or $fields=="true" or $deletionTitles=="true" then
+     (([.changes[]|select(.kind=="deleted")]+[.changes[] | select(.kind=="archived" or .kind=="removed")]+[.changes[]|select(.kind!="archived" and .kind!="removed" and .kind!="deleted")]) as $changes |
+      ([ $changes[:120][] | select($titles=="true" or $fields=="true" or .kind=="deleted" and $deletionTitles=="true") | "\n• \(.kind) (\(.direction))" + (if ($titles=="true" or .kind=="deleted" and $deletionTitles=="true") and .title!="" then ": "+.title else "" end) + (if $fields=="true" and (.fields|length)>0 then " ["+(.fields|join(", "))+"]" + ([.details[]? | "\n  "+.field+": "+.before+" → "+.after]|join("")) else "" end)]|join("")) +
       (if ($changes|length)>120 then "\n… \(($changes|length)-120) further changes (see local history)." else "" end))
     else "" end)' "$event"
 }

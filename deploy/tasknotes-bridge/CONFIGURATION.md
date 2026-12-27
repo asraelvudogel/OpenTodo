@@ -1,10 +1,10 @@
-# Environment reference · 0.2.2
+# Environment reference · 0.3.0
 
-[Quick start](README.md) · [Deutsch](README.de.md)
+[Quick start](README.md) · [Deutsch](CONFIGURATION.de.md)
 
 The table covers all supported stack/runtime settings in the supplied example. Defaults apply when unset/empty; non-empty values for editable sync/notification/history settings override saved web UI settings. The included OpenTodo server has additional upstream options not managed by the bridge. Paths to secret files are **container paths**: mount the files read-only, with permissions for the bridge UID/GID. Keep `.env` private.
 
-Legacy names (last column) are accepted for 0.2.x; a non-empty new name takes precedence. Remove both names or leave them empty to use an editable UI setting. An empty value is not a literal default override.
+Legacy names (last column) are accepted for 0.3.x; a non-empty new name takes precedence. Remove both names or leave them empty to use an editable UI setting. An empty value is not a literal default override.
 
 
 ## OpenTodo (create full API token in Settings)
@@ -27,7 +27,7 @@ Legacy names (last column) are accepted for 0.2.x; a non-empty new name takes pr
 
 | Variable | Default | Description | Legacy alias |
 |---|---|---|---|
-| `BRIDGE_IMAGE` | `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.2.2` | Bridge image tag (Compose only). | — |
+| `BRIDGE_IMAGE` | `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.3.0` | Bridge image tag (Compose only). | — |
 | `BRIDGE_REPLICAS` | `0` | 0 = stopped, 1 = enabled; never use >1 (Compose only). | — |
 | `BRIDGE_PUID` | `1000` | Non-root runtime numeric UID; must have storage access. | `PUID` |
 | `BRIDGE_PGID` | `1000` | Non-root runtime numeric GID; must have storage access. | `PGID` |
@@ -60,7 +60,10 @@ Legacy names (last column) are accepted for 0.2.x; a non-empty new name takes pr
 | `BRIDGE_OBSIDIAN_VAULT_NAME` | empty | Exact device vault name for Obsidian links. | `OBSIDIAN_VAULT_NAME` |
 | `BRIDGE_TASKNOTES_IMPORT_ORPHANS` | `false` | Explicit one-time orphan ID import: new state and empty destination only. | `TASKNOTES_IMPORT_ORPHANS` |
 | `BRIDGE_TASKNOTES_DRY_RUN` | `true` | true = preview only; false = real synchronization. | `TASKNOTES_DRY_RUN` |
-| `BRIDGE_TASKNOTES_MAX_DELETES` | `0` | Maximum genuine/unverified removals per cycle; 0 blocks all. | `TASKNOTES_MAX_DELETES` |
+| `BRIDGE_TASKNOTES_MAX_DELETES` | `0` | Legacy limit for unverified active-note removals; 0 blocks them (not confirmed permanent deletions). | `TASKNOTES_MAX_DELETES` |
+| `BRIDGE_DELETE_PROTECTION` | `false` | Optional limit on confirmed permanent deletions in both directions. | — |
+| `BRIDGE_DELETE_MAX_COUNT` | `50` | Maximum permanent deletions per cycle, when protection is enabled. | — |
+| `BRIDGE_DELETE_MAX_PERCENT` | `50` | Maximum percentage of previously linked tasks (active and archived) per cycle, when protection is enabled. | — |
 | `BRIDGE_SYNC_INTERVAL_SECONDS` | `30` | Wait after each cycle; range 5–86400 s. | `SYNC_INTERVAL_SECONDS` |
 | `BRIDGE_HEALTH_MAX_AGE_SECONDS` | `900` | Maximum seconds since last successful cycle. | `HEALTH_MAX_AGE_SECONDS` |
 | `BRIDGE_ARCHIVE_WARN_COUNT` | `10` | Warn when archive count reaches threshold. | `ARCHIVE_WARN_COUNT` |
@@ -106,8 +109,8 @@ Legacy names (last column) are accepted for 0.2.x; a non-empty new name takes pr
 | `BRIDGE_WEB_PASSWORD` | empty | Admin password (minimum 16 characters when enabled). | — |
 | `BRIDGE_WEB_PASSWORD_FILE` | empty | Mounted admin password file inside container; takes precedence. | — |
 | `BRIDGE_HISTORY_RETENTION_DAYS` | `30` | Private history retention, 1–365 days. | `HISTORY_RETENTION_DAYS` |
-| `BRIDGE_HISTORY_INCLUDE_TASK_TITLES` | `false` | Record task titles in private history. | `HISTORY_INCLUDE_TASK_TITLES` |
-| `BRIDGE_HISTORY_INCLUDE_FIELD_CHANGES` | `false` | Record supported field changes in history. | `HISTORY_INCLUDE_FIELD_CHANGES` |
+| `BRIDGE_HISTORY_INCLUDE_TASK_TITLES` | `true` | Record task titles in private history. | `HISTORY_INCLUDE_TASK_TITLES` |
+| `BRIDGE_HISTORY_INCLUDE_FIELD_CHANGES` | `true` | Record supported field changes in history. | `HISTORY_INCLUDE_FIELD_CHANGES` |
 | `BRIDGE_WEB_LISTEN` | `:8081` | Internal admin listener (host mapping expects port 8081). | — |
 
 
@@ -115,6 +118,6 @@ Legacy names (last column) are accepted for 0.2.x; a non-empty new name takes pr
 
 The supplied server uses `OPENTODO_ALLOW_SIGNUP=false`. The bridge image sets `OPENTODO_CONFIG=/data/config.json`; leave it at that location. The bundled CLI also understands upstream options such as `OPENTODO_PROFILE` and `OPENTODO_READ_ONLY` (not required for the stack); the latter is incompatible with bridge synchronization, use dry-run instead. `BRIDGE_ADMIN_DATA_DIR` is an internal test override (default `/data/bridge`), not a supported deployment setting. `TZ` remains the standard OS timezone internally.
 
-Archive thresholds are independent of the genuine deletion guard. Percent limits apply only at 10 or more active tasks. Use valid numeric values; do not lower caps without considering pending work. System directories, credentials, bridge volume names and the storage backend must not be changed while an approved publication is pending.
+Confirmed permanent deletions are enabled by default; only the optional permanent-deletion guard caps them. The archive thresholds and legacy unverified-removal limit are separate safeguards. Archive percent limits apply only at 10 or more active tasks. A deletion from a previously linked archive is confirmed with complete active and archive inventories and a second check of the absent resource. OpenTodo purges require an explicit sync tombstone. Concurrent restores, edited notes, invalid identity or failed inventories block irreversible changes. OpenTodo's native purge also removes attached data and trashed descendants; the bridge refuses a known trashed child that was not selected for deletion. At INFO or higher verbosity Gotify/ntfy include permanently deleted task titles even if general title logging is disabled. Use private destinations. The authenticated local history records task titles and supported field changes by default; old explicit ENV and saved settings are respected. Use valid numeric values; do not lower caps without considering pending work. System directories, credentials, bridge volume names and the storage backend must not be changed while an approved publication is pending.
 
 For migration, keep existing volume mounts and stop the old bridge before deploying a new one. Do not use the example file to replace your live configuration. Legacy ENV values and persisted web settings retain their behavior.

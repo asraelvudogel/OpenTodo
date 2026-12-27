@@ -85,7 +85,7 @@ func (d DAV) bridgeResource(p string) (string, error) {
 	}
 	return d.resource(p)
 }
-func (d DAV) bridgeSnapshot(ctx context.Context, tn *TaskNotesState) (davSnapshot, error) {
+func (d DAV) bridgeSnapshot(ctx context.Context, tn *TaskNotesState, allowPurge ...bool) (davSnapshot, error) {
 	if d.ArchiveURL == "" {
 		return d.snapshot(ctx)
 	}
@@ -127,6 +127,7 @@ func (d DAV) bridgeSnapshot(ctx context.Context, tn *TaskNotesState) (davSnapsho
 		}
 		active[archivePrefix+p] = f // include unlinked files as collision fences
 	}
+	if len(allowPurge) > 0 && allowPurge[0] { return active, nil }
 	for id, origin := range tn.ArchiveOrigins {
 		if origin != "" && !seen[id] {
 			return nil, fmt.Errorf("archive conflict: tracked archived note missing; recover file before syncing")
@@ -135,7 +136,7 @@ func (d DAV) bridgeSnapshot(ctx context.Context, tn *TaskNotesState) (davSnapsho
 	return active, nil
 }
 
-func pairArchiveMoves(ms []davMutation) ([]davMutation, error) {
+func pairArchiveMoves(ms []davMutation, allowPurge ...bool) ([]davMutation, error) {
 	var out []davMutation
 	used := map[int]bool{}
 	for i, m := range ms {
@@ -162,7 +163,7 @@ func pairArchiveMoves(ms []davMutation) ([]davMutation, error) {
 	}
 	for i, m := range ms {
 		if !used[i] {
-			if m.After == nil && archivePath(m.Path) {
+			if m.After == nil && archivePath(m.Path) && !(len(allowPurge) > 0 && allowPurge[0]) {
 				return nil, fmt.Errorf("refusing to delete archive file")
 			}
 			out = append(out, m)

@@ -143,6 +143,23 @@ func vaultWebDAV(a *App, ctx context.Context, g *globalFlags, args []string) err
 	if err := policy.Validate(); err != nil {
 		return usageErr("%s", err.Error())
 	}
+	deletion := &vault.DeletionPolicy{MaxCount: 50, MaxPercent: 50}
+	switch strings.ToLower(get("DELETE_PROTECTION")) {
+	case "", "false", "0", "no", "off":
+	case "true", "1", "yes", "on": deletion.Enabled = true
+	default: return usageErr("invalid BRIDGE_DELETE_PROTECTION")
+	}
+	for _, item := range []struct{ key string; value *int }{
+		{"DELETE_MAX_COUNT", &deletion.MaxCount}, {"DELETE_MAX_PERCENT", &deletion.MaxPercent},
+	} {
+		if raw := get(item.key); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil { return usageErr("invalid BRIDGE_%s", item.key) }
+			*item.value = n
+		}
+	}
+	if err := deletion.Validate(); err != nil { return usageErr("%s", err.Error()) }
+	s.opts.DeletionPolicy = deletion
 	s.opts.ArchivePolicy = policy
 	s.opts.MaxDeletes = *limit
 	s.opts.TaskNotesImportOrphans = envTrue(get("TASKNOTES_IMPORT_ORPHANS"))

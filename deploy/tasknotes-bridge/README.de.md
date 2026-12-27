@@ -1,6 +1,6 @@
 # OpenTodo TaskNotes Bridge
 
-[English](README.md) · **Vorabversion 0.2.2** · AGPL-3.0
+[English](README.md) · **Public Beta 0.3.0** · AGPL-3.0
 
 Ein separater Docker-Container synchronisiert einzelne Markdown-Aufgaben des [TaskNotes-Plugins](https://tasknotes.dev/) im Obsidian-Vault bidirektional mit OpenTodo. Server und Apps bleiben unverändert.
 
@@ -49,7 +49,7 @@ Ein separater Docker-Container synchronisiert einzelne Markdown-Aufgaben des [Ta
    docker compose logs -f tasknotes-bridge
    ```
 
-   Echte/unbestätigte Löschungen sind standardmäßig blockiert. Gleichnamige, noch nicht verknüpfte Aufgaben werden nicht automatisch zusammengeführt.
+   Bestätigte endgültige Löschungen verknüpfter archivierter Aufgaben werden standardmäßig synchronisiert. Unbestätigte Entfernungen aktiver Notizen unterliegen weiter der separaten Altgrenze. Optionalen Löschschutz über `BRIDGE_DELETE_PROTECTION=true` aktivieren. Gleichnamige, noch nicht verknüpfte Aufgaben werden nicht automatisch zusammengeführt.
 
 ### Lokaler Vault (SSD/HDD)
 
@@ -80,7 +80,7 @@ Vertrauenswürdiges HTTPS, bestehende Ordner und korrekt URL-kodierte Pfade verw
 
 ## Konfiguration und Update
 
-**[Alle Umgebungsvariablen mit Standardwerten und Migrationshinweisen](CONFIGURATION.md)**
+**[Alle Umgebungsvariablen mit Standardwerten und Migrationshinweisen](CONFIGURATION.de.md)**
 
 OpenTodo-Einstellungen beginnen mit `OPENTODO_`, Bridge-Einstellungen mit `BRIDGE_`. Alte Namen werden weiterhin akzeptiert. Nichtleere neue Namen haben Vorrang. Beim Update das bisherige `/data`-Volume und dessen Inhalt, Konto und Speicherart beibehalten; nicht die bestehende `.env` überschreiben. Der Wechsel zwischen WebDAV und lokal benötigt einen getrennten Bridge-State und vorherige Prüfung per Dry-Run. Offene Journale nicht verwerfen!
 
@@ -90,16 +90,17 @@ Der Bridge-State ist separat vom Vault und enthält u.a. IDs, Journale und Verla
 
 - Titel, Beschreibung, Status, Priorität und native Labels werden bidirektional synchronisiert. Geplant entspricht dem Kalendertermin, Fällig dem Deadline-Datum.
 - Ein natives Projekt und eindeutige Unteraufgaben/Abhängigkeiten; weitere Projekte als Labels. Erinnerungen, Zeiterfassung und Wiederholungen nur in unterstützten Formen. Nicht unterstützte YAML-Felder bleiben erhalten.
-- Archivordner und Papierkorb werden bei konfiguriertem Archiv miteinander verknüpft; das Archiv bleibt auch bei endgültiger Papierkorb-Leerung erhalten.
+- Archivordner und Papierkorb werden bei konfiguriertem Archiv miteinander verknüpft; endgültige OpenTodo-Löschungen werden anhand expliziter Löschmarkierungen auf unveränderte verknüpfte Markdown-Dateien übertragen. Eine endgültig gelöschte verknüpfte Archivdatei löscht den entsprechenden Task im OpenTodo-Papierkorb. Gleichzeitige Bearbeitungen oder Wiederherstellungen blockieren irreversible Änderungen.
 - Wikilinks über `BRIDGE_OBSIDIAN_VAULT_NAME` und erlaubte `obsidian:open`-Links; kein Transfer binärer Anhänge.
 - Bei Konflikten oder ungültigen Dateien bleiben State und Journal erhalten. Teilweise beschädigte Aufgaben können quarantänisiert werden. Der native OpenTodo-Kalender/CalDAV bleibt unverändert.
-- Webinterface optional über `BRIDGE_WEB_ENABLED=true`, langes individuelles Passwort und auskommentierten Port-Mapping-Block aktivieren (Standard lokal: Port 8083). Remote-Zugriff über HTTPS. Nichtleere ENV-Werte sperren entsprechende UI-Einstellungen.
-- Gotify und ntfy optional, jeweils mit eigenem Log-Level und Datenschutzoptionen. Fehler beim Nachrichtenversand beeinträchtigen den Sync nicht.
+- Webinterface optional über `BRIDGE_WEB_ENABLED=true`, langes individuelles Passwort und auskommentierten Port-Mapping-Block aktivieren (Standard lokal: Port 8083). Remote-Zugriff über HTTPS. Getrennte Richtungsstatistiken, Aufgabentitel, Feldänderungen und Filter nach Richtung, Aktion, Titel und Log-Level. Nichtleere ENV-Werte sperren entsprechende UI-Einstellungen. Alte explizite Datenschutzoptionen bleiben bestehen; bei fehlenden Titeln `BRIDGE_HISTORY_INCLUDE_TASK_TITLES=true` und `BRIDGE_HISTORY_INCLUDE_FIELD_CHANGES=true` setzen oder im Webinterface aktivieren.
+- Gotify und ntfy optional, jeweils mit eigenem Log-Level und Datenschutzoptionen. Ab INFO werden die Titel endgültig gelöschter Aufgaben gemeldet. Fehler beim Nachrichtenversand beeinträchtigen den Sync nicht.
 
 Ausführlichere Angaben zu unterstützten Eigenschaften und Wiederherstellung: [englische README](README.md).
 
 ## Release-Historie
 
+- **0.3.0:** Richtungsstatistiken, endgültige Löschung in beide Richtungen, optionaler Löschschutz, deutsche ENV-Referenz und Docker-Tags `0.3` / `latest`.
 - **0.2.2:** lokaler Vault, übersichtliche ENV-Namen, generische Compose- und Dokumentationsstruktur.
 - **0.2.0–0.2.1:** Webinterface, Verlauf, Gotify/ntfy und Log-Level.
 - **0.1.x:** Eigenschaftsmapping, Archivierung, ETag-/Lock-Wiederaufnahme, Kompatibilitätsprüfung und Quarantäne.

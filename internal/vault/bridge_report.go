@@ -150,6 +150,7 @@ func (e *engine) guardBridgeArchives() error {
 		}
 	}
 	for id, path := range tn.Notes {
+		if e.bridgePurges[id] != "" { continue }
 		if _, already := reversible[id]; already {
 			continue
 		}
@@ -197,6 +198,19 @@ func (e *engine) bridgeOutgoing() {
 	byTaskOps := map[string][]Op{}
 	for _, op := range e.ops {
 		if op.Entity != "task" {
+			var field string
+			switch op.Entity {
+			case "reminder": field = "reminders"
+			case "time_entry": field = "time_entries"
+			case "attachment": field = "links"
+			default: continue
+			}
+			task := e.app.Get(op.Entity, op.EntityID).Str("task_id")
+			if value, ok := e.bodies[op.Entity][op.EntityID]["task_id"].(string); ok { task = value }
+			if task != "" {
+				if byTask[task] == nil { byTask[task] = map[string]bool{} }
+				byTask[task][field] = true
+			}
 			continue
 		}
 		if byTask[op.EntityID] == nil {
@@ -207,7 +221,7 @@ func (e *engine) bridgeOutgoing() {
 	}
 	for _, id := range sortedKeys(byTask) {
 		fields := byTask[id]
-		if fields["deleted_at"] && len(fields) == 1 {
+		if fields["deleted_at"] && !e.fresh["task:"+id] {
 			// Archive/removal already recorded by the guard; restores are distinct.
 			for _, op := range byTaskOps[id] {
 				if op.Entity == "task" && op.EntityID == id && op.Field == "deleted_at" && string(op.Value) == "null" {

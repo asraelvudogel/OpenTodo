@@ -1,6 +1,6 @@
 # OpenTodo TaskNotes Bridge
 
-[Deutsch](README.de.md) · **Pre-release 0.2.2** · AGPL-3.0
+[Deutsch](README.de.md) · **Public beta 0.3.0** · AGPL-3.0
 
 A separate Docker container for bidirectional synchronization of individual [TaskNotes](https://tasknotes.dev/) Markdown tasks in an Obsidian vault with [OpenTodo](https://github.com/OpenTodoApp/OpenTodo). The OpenTodo server and apps do not need modifications.
 
@@ -53,7 +53,7 @@ Requirements: Docker with Compose v2, an OpenTodo account, a vault with TaskNote
    docker compose logs -f tasknotes-bridge
    ```
 
-   Genuine/unverified deletions are blocked by default. Change the limit only deliberately after testing archival and restoration.
+   Confirmed permanent deletions of linked archived tasks synchronize by default. Unverified active-note disappearances retain the separate legacy guard. Set `BRIDGE_DELETE_PROTECTION=true` to enable the optional permanent-deletion caps.
 
 ### Option A — Local vault (SSD, HDD or host folder)
 
@@ -97,9 +97,9 @@ volumes:
   - /srv/tasknotes-bridge/state:/data
 ```
 
-### Upgrade from 0.2.1 or earlier
+### Upgrade from 0.2.2 or earlier
 
-Stop the bridge, back up `/data`, vault and OpenTodo, then update the image to 0.2.2. Preserve your existing mounts/volume names, account, task folder and backend. Old environment names still work; replace them with the canonical names in the reference. Non-empty canonical values win; remove both names or leave them blank to use web UI settings. Do not copy the example over your live `.env`. Switching backend is **not** an in-place migration: state binds to the account and storage identity. Use a separate state directory and review a dry-run against already-linked tasks; never discard an outstanding journal.
+Stop the bridge, back up `/data`, vault and OpenTodo, then update the image to 0.3.0. Preserve your existing mounts/volume names, account, task folder and backend. Old environment names still work; replace them with the canonical names in the reference. Non-empty canonical values win; remove both names or leave them blank to use web UI settings. Do not copy the example over your live `.env`. Permanent deletion changes are intentional: keep a backup and test dry-run. Existing title/field privacy settings are preserved; to show details set `BRIDGE_HISTORY_INCLUDE_TASK_TITLES=true` and `BRIDGE_HISTORY_INCLUDE_FIELD_CHANGES=true` or enable them in the web interface. Older history cannot recover missing titles. Switching backend is **not** an in-place migration: state binds to the account and storage identity. Use a separate state directory and review a dry-run against already-linked tasks; never discard an outstanding journal.
 
 ## Synchronization and limitations
 
@@ -110,7 +110,7 @@ Stop the bridge, back up `/data`, vault and OpenTodo, then update the image to 0
 | Status, tags, contexts | Native completion and labels; reserved prefixes `status/`, `context/`, `project/`, `tag/`. |
 | Projects, subtasks, dependencies | One native project and one unambiguous parent; secondary projects as labels; simple finish-to-start blockers. |
 | Reminders, time tracking, recurrence | Supported native forms only; unsupported shapes and complex/repeating rules retained on their original side. |
-| Archive | With configured archive, moving a linked note corresponds to native trash/restore. Without archive configuration, archive-tagged tasks pause sync. Purging OpenTodo trash does not erase archived files. |
+| Archive | With configured archive, moving a linked note corresponds to native trash/restore. Without archive configuration, archive-tagged tasks pause sync. Explicit OpenTodo purge tombstones delete unchanged linked notes. Deleting a previously linked archived Markdown file purges the corresponding trashed task; simultaneous edits/restores are blocked. |
 | Wikilinks | Set `BRIDGE_OBSIDIAN_VAULT_NAME` to the exact device vault name and allow `obsidian:open` in OpenTodo's app-link settings. Simple links and native URL attachments map; no binary transfers or arbitrary vault-note writes. |
 | Calendar | Native OpenTodo/CalDAV integration remains unchanged. Removing a calendar event undates the task, not deletes it. |
 
@@ -120,14 +120,15 @@ Unsupported custom fields, unknown YAML, binary attachments and complex referenc
 
 - **Health:** `docker compose ps` and logs. A compatibility failure holds sync until the authenticated API/CLI contract is approved. A configured server version pin is never bypassed.
 - **Safety:** File conflicts preserve the journal instead of overwriting unexpected content. Mapped-field conflicts use OpenTodo's conflict policy with retained reports. Invalid tracked notes are quarantined; unaffected tasks continue. WebDAV 423 locks retry with backoff; pending mutations must finish before the next cycle. No distributed transaction across the two systems.
-- **Web UI:** enable `BRIDGE_WEB_ENABLED=true`, set a unique password of at least 16 characters, and uncomment the optional port mapping in Compose. Default host address: `http://127.0.0.1:8083`. Use HTTPS for remote access. The UI shows health, history, pause, manual dry-run/sync and connection checks. Non-empty ENV values lock corresponding fields.
-- **Notifications:** configure Gotify or ntfy URL/token (and ntfy topic); both are disabled by default. Independent log levels, title/field opt-in and repeat alerts. Use protected topics and HTTPS. Failed pushes do not affect sync.
+- **Web UI:** enable `BRIDGE_WEB_ENABLED=true`, set a unique password of at least 16 characters, and uncomment the optional port mapping in Compose. Default host address: `http://127.0.0.1:8083`. Use HTTPS for remote access. The UI shows health, directional counts, title/field changes, direction/action/title filters, pause, manual dry-run/sync and connection checks. Non-empty ENV values lock corresponding fields.
+- **Notifications:** configure Gotify or ntfy URL/token (and ntfy topic); both are disabled by default. Independent log levels, title/field opt-in and repeat alerts. Permanently deleted titles are included at INFO and more verbose levels. Use protected topics and HTTPS. Failed pushes do not affect sync.
 - **Recovery:** preserve `/data/bridge/pending.json` and associated progress/state; fix the conflict, access or storage problem before retrying. Do not reset the state to silence a warning.
 
 ## Release notes
 
+- **0.3.0:** directional sync reports, permanent deletion in both directions, optional deletion protection, German configuration reference and floating release tags.
 - **0.2.2:** local vault backend, canonical environment names with backwards compatibility, generic Compose examples, shorter documentation.
 - **0.2.0–0.2.1:** optional web administration, history, Gotify/ntfy and adjustable observability.
 - **0.1.x:** TaskNotes property mapping, reversible archives, privilege drop, ETag/lock recovery, compatibility checks and quarantine.
 
-Full history and published images: [GitHub Releases](https://github.com/asraelvudogel/OpenTodo/releases). Releases are tested by CI; the workflow publishes versioned amd64/arm64 images only after checks succeed.
+Full history and published images: [GitHub Releases](https://github.com/asraelvudogel/OpenTodo/releases). Releases are tested by CI; the workflow publishes versioned amd64/arm64 images and the `0.3` / `latest` aliases for current regular releases only after checks succeed.

@@ -42,6 +42,9 @@ func (e *engine) planNotes(dry bool) error {
 		if _, held := e.o.TaskNotesHolds[id]; held {
 			continue
 		}
+		if e.bridgePurges[id] != "" {
+			if err := e.planBridgePurge(id, p, dry); err != nil { return err }; continue
+		}
 		if e.o.TaskNotesArchive {
 			handled, err := e.planArchiveNote(id, p, dry)
 			if err != nil {
@@ -124,8 +127,10 @@ func (e *engine) planNotes(dry bool) error {
 			if !had {
 				kind = "created"
 			}
-			e.bridgeChange(kind, "OpenTodo → TaskNotes", v.text("task", id, "title"), fields)
-			e.rep.Bridge.Changes[len(e.rep.Bridge.Changes)-1].Details = details
+			if !had || len(fields) > 0 && ns.fresh[p] == "" {
+				e.bridgeChange(kind, bridgeToNotes, v.text("task", id, "title"), fields)
+				e.rep.Bridge.Changes[len(e.rep.Bridge.Changes)-1].Details = details
+			}
 		}
 		if !ok {
 			tn.Hashes[p] = hashOf(n.raw)

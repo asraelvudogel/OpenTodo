@@ -1,0 +1,1 @@
+TaskNotes Bridge 0.3.0: directional sync history and task details, bidirectional permanent deletion of linked archived tasks with optional guard, German configuration reference and tested release image aliases.

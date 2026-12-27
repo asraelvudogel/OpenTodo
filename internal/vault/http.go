@@ -126,3 +126,30 @@ func (h *HTTPTransport) Events(ctx context.Context, device string, wake chan<- s
 	}
 	return ctx.Err()
 }
+
+// PurgeTask invokes the individual, authenticated Trash-only endpoint.
+// The caller additionally requires the corresponding sync tombstone.
+func (h *HTTPTransport) PurgeTask(ctx context.Context, id string) error {
+	r, err := http.NewRequestWithContext(ctx, http.MethodDelete, strings.TrimRight(h.URL, "/")+"/api/v1/tasks/"+url.PathEscape(id)+"/purge", nil)
+	if err != nil {
+		return err
+	}
+	r.Header.Set("Authorization", "Bearer "+h.Token)
+	resp, err := h.client().Do(r)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("OpenTodo task purge refused (HTTP %d)", resp.StatusCode)
+	}
+	var reply struct {
+		Purged struct {
+			Tasks int `json:"tasks"`
+		} `json:"purged"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&reply); err != nil || reply.Purged.Tasks < 1 {
+		return fmt.Errorf("incompatible OpenTodo task purge report")
+	}
+	return nil
+}

@@ -218,6 +218,61 @@ func TestBridgeArchiveLifecycle(t *testing.T) {
 		t.Fatal("purge resurrected active task")
 	}
 
+	// 0.3.0: explicit purge lifecycle, with the old cap still at zero.
+	o.Sync.DeletionPolicy = &DeletionPolicy{MaxCount: 50, MaxPercent: 50}
+	first := s.create("tasks", map[string]any{"title": "Permanent native"})
+	second := s.create("tasks", map[string]any{"title": "Permanent note"})
+	report, err := SyncDAV(context.Background(), o)
+	if err != nil { t.Fatal(err) }
+	count := func(r *Report, direction, kind string) int {
+		n := 0
+		for _, change := range r.Bridge.Changes {
+			if change.Direction == direction && change.Kind == kind { n++ }
+		}
+		return n
+	}
+	if count(report, bridgeToNotes, "created") != 2 || count(report, bridgeToApp, "created") != 0 {
+		t.Fatalf("incorrect incoming creation report: %+v", report.Bridge)
+	}
+	s.do("DELETE", "/api/v1/tasks/"+first, nil)
+	s.do("DELETE", "/api/v1/tasks/"+second, nil)
+	run()
+	s.do("DELETE", "/api/v1/tasks/"+first+"/purge", nil)
+	delete(d.archive.files, "Permanent note.md")
+	o.Sync.DeletionPolicy.Enabled = true
+	o.Sync.DeletionPolicy.MaxCount = 0
+	if _, err := SyncDAV(context.Background(), o); err == nil {
+		t.Fatal("permanent deletion guard did not block")
+	}
+	if _, ok := d.archive.files["Permanent native.md"]; !ok {
+		t.Fatal("guard removed archive")
+	}
+	o.Sync.DeletionPolicy.Enabled = false
+	o.Sync.DryRun = true
+	preview, err := SyncDAV(context.Background(), o)
+	if err != nil || count(preview, bridgeToNotes, "deleted") != 1 || count(preview, bridgeToApp, "deleted") != 1 {
+		t.Fatalf("incorrect purge preview: %+v %v", preview, err)
+	}
+	if _, ok := d.archive.files["Permanent native.md"]; !ok {
+		t.Fatal("dry run removed archive")
+	}
+	o.Sync.DryRun = false
+	report, err = SyncDAV(context.Background(), o)
+	if err != nil || count(report, bridgeToNotes, "deleted") != 1 || count(report, bridgeToApp, "deleted") != 1 {
+		t.Fatalf("incorrect purge report: %+v %v", report, err)
+	}
+	if _, ok := d.archive.files["Permanent native.md"]; ok {
+		t.Fatal("server purge did not remove archive")
+	}
+	st, err = LoadState(o.DataDir)
+	if err != nil || st.Store.Get("task", first) != nil || st.Store.Get("task", second) != nil || st.TaskNotes.Notes[first] != "" || st.TaskNotes.Notes[second] != "" {
+		t.Fatal("permanent purge did not clear linked state", err)
+	}
+	report, err = SyncDAV(context.Background(), o)
+	if err != nil || count(report, bridgeToNotes, "deleted") != 0 || count(report, bridgeToApp, "deleted") != 0 {
+		t.Fatalf("purge was replayed: %+v %v", report, err)
+	}
+
 }
 func TestArchiveConfig(t *testing.T) {
 	d := DAV{Root: "https://cloud.example" + archiveTestRoot + "Tasks/", SettingsURL: "https://cloud.example" + archiveTestRoot + tnSettingsFile}

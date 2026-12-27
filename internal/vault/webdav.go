@@ -675,10 +675,38 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 	}
 	o.DAV.ArchiveURL = archive
 	st.TaskNotes.ArchiveRoot = archive
-	before, err := o.DAV.bridgeSnapshot(ctx, st.TaskNotes)
+	before, err := o.DAV.bridgeSnapshot(ctx, st.TaskNotes, o.Sync.DeletionPolicy != nil)
 	if err != nil {
 		return nil, err
 	}
+	// A successful listing alone is not proof of disappearance: independently
+	// check each absent tracked archive resource and repeat at preflight.
+	missingArchivePaths := map[string]string{}
+	if o.Sync.DeletionPolicy != nil {
+		for id := range st.TaskNotes.ArchiveOrigins {
+			p := st.TaskNotes.Notes[id]
+			if _, present := before[p]; !present && p != "" {
+				missingArchivePaths[id] = p
+			}
+		}
+	}
+	verifyMissing := func(id string) error {
+		p, ok := missingArchivePaths[id]
+		if !ok { return fmt.Errorf("purge conflict: no confirmed absent archive path") }
+		resource, err := o.DAV.bridgeResource(p)
+		if err != nil { return err }
+		_, exists, err := o.DAV.get(ctx, resource)
+		if err != nil { return err }
+		if exists { return fmt.Errorf("archive inventory incomplete: tracked resource still exists") }
+		return nil
+	}
+	checkMissing := func() error {
+		for id := range missingArchivePaths {
+			if err := verifyMissing(id); err != nil { return err }
+		}
+		return nil
+	}
+	if err := checkMissing(); err != nil { return nil, err }
 	stage, err := os.MkdirTemp("", "ot-tasknotes-")
 	if err != nil {
 		return nil, err
@@ -720,6 +748,7 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 	}
 	st.TaskNotes.Quarantined = holds
 	opts := o.Sync
+	opts.VerifyPurgeAbsence = verifyMissing
 	opts.TaskNotesHolds = holds
 	opts.Dir, opts.State, opts.TaskNotesOnly = stage, st, true
 	opts.UserID = o.UserID
@@ -737,7 +766,7 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 		}
 	}
 	opts.Settled = func() bool {
-		current, e := o.DAV.bridgeSnapshot(ctx, st.TaskNotes)
+		current, e := o.DAV.bridgeSnapshot(ctx, st.TaskNotes, o.Sync.DeletionPolicy != nil)
 		if e != nil || len(current) != len(before) {
 			return false
 		}
@@ -750,7 +779,7 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 		cfg, e := o.DAV.settings(ctx)
 		// Settings are never written; a byte comparison is sufficient even
 		// when an intermediary changes the form of its ETag.
-		return e == nil && bytes.Equal(cfg.Data, settings.Data)
+		return e == nil && bytes.Equal(cfg.Data, settings.Data) && checkMissing() == nil
 	}
 	rep, err := Sync(ctx, opts)
 	if err != nil {
@@ -815,14 +844,23 @@ func SyncDAV(ctx context.Context, o DAVOptions) (*Report, error) {
 		return nil, err
 	}
 	if archive != "" {
-		j.Mutations, err = pairArchiveMoves(j.Mutations)
+		j.Mutations, err = pairArchiveMoves(j.Mutations, opts.DeletionPolicy != nil)
 		if err != nil {
 			return nil, err
 		}
 	}
 	deletes = 0
 	for _, m := range j.Mutations {
-		if m.After == nil || opts.ArchivePolicy == nil && m.MoveTo != "" && archivePath(m.MoveTo) {
+		if m.After == nil {
+			proven := false
+			if opts.DeletionPolicy != nil {
+				for _, event := range rep.Events {
+					if event.Kind == "deleted" && event.File == "Tasks/"+m.Path { proven = true; break }
+				}
+			}
+			if archivePath(m.Path) && !proven { return nil, fmt.Errorf("refusing to delete unconfirmed archive file") }
+			if !proven { deletes++ }
+		} else if opts.ArchivePolicy == nil && m.MoveTo != "" && archivePath(m.MoveTo) {
 			deletes++
 		}
 	}

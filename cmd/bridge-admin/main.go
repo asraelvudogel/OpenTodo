@@ -38,7 +38,10 @@ type setting struct {
 var settings = map[string]setting{
 	"SYNC_INTERVAL_SECONDS":         {Default: "30", Label: "Sync-Intervall (Sekunden)", Type: "integer", Min: 5, Max: 86400},
 	"TASKNOTES_DRY_RUN":             {Default: "true", Label: "Dauerhafter Dry-Run", Type: "boolean"},
-	"TASKNOTES_MAX_DELETES":         {Default: "0", Label: "Max. unbestätigte / echte Löschungen", Type: "integer", Min: 0, Max: 20000},
+	"TASKNOTES_MAX_DELETES":         {Default: "0", Label: "Max. unbestätigte aktive Entfernungen", Type: "integer", Min: 0, Max: 20000},
+	"DELETE_PROTECTION": {Default: "false", Label: "Schutz vor endgültigen Löschungen", Type: "boolean"},
+	"DELETE_MAX_COUNT": {Default: "50", Label: "Max. endgültige Löschungen (Anzahl)", Type: "integer", Min: 0, Max: 20000},
+	"DELETE_MAX_PERCENT": {Default: "50", Label: "Max. endgültige Löschungen (%)", Type: "integer", Min: 0, Max: 100},
 	"ARCHIVE_WARN_COUNT":            {Default: "10", Label: "Archivierungswarnung (Anzahl)", Type: "integer", Min: 0, Max: 20000},
 	"ARCHIVE_WARN_PERCENT":          {Default: "20", Label: "Archivierungswarnung (%)", Type: "integer", Min: 0, Max: 100},
 	"ARCHIVE_MAX_COUNT":             {Default: "100", Label: "Archivierungsgrenze (Anzahl)", Type: "integer", Min: 0, Max: 20000},
@@ -59,8 +62,8 @@ var settings = map[string]setting{
 	"NTFY_ERROR_AFTER":              {Default: "3", Label: "ntfy: Fehlerbenachrichtigung nach Versuchen", Type: "integer", Min: 1, Max: 999999},
 	"NTFY_REMINDER_SECONDS":         {Default: "3600", Label: "ntfy Erinnerungsintervall (Sekunden; 0 = aus)", Type: "integer", Min: 0, Max: 8640000},
 	"HISTORY_RETENTION_DAYS":        {Default: "30", Label: "Verlauf aufbewahren (Tage)", Type: "integer", Min: 1, Max: 365},
-	"HISTORY_INCLUDE_TASK_TITLES":   {Default: "false", Label: "Verlauf: Aufgabentitel speichern", Type: "boolean"},
-	"HISTORY_INCLUDE_FIELD_CHANGES": {Default: "false", Label: "Verlauf: Feldnamen speichern", Type: "boolean"},
+	"HISTORY_INCLUDE_TASK_TITLES":   {Default: "true", Label: "Verlauf: Aufgabentitel speichern", Type: "boolean"},
+	"HISTORY_INCLUDE_FIELD_CHANGES": {Default: "true", Label: "Verlauf: Feldnamen speichern", Type: "boolean"},
 }
 
 type Admin struct {
@@ -287,7 +290,7 @@ func (a *Admin) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	health := safeObject(a.path("health.json"), []string{"reason", "quarantined", "mode", "last_attempt", "last_success", "last_real_sync", "consecutive_failures", "conflicts", "warnings", "locked_mutations", "pending_mutations", "next_retry_at", "compatibility", "compatibility_detail", "server_version", "compatibility_mode"})
-	jsonReply(w, 200, map[string]any{"version": "0.2.2", "health_max_age": a.Env("HEALTH_MAX_AGE_SECONDS"), "profile": "default", "storage": a.Env("BRIDGE_STORAGE"), "health": health, "paused": exists(a.path("admin-paused.json")), "queued": safeObject(a.path("admin-request.json"), []string{"action", "requested_at"}), "running": safeObject(a.path("admin-running.json"), []string{"action", "started"}), "connections": safeObject(a.path("admin-test.json"), []string{"time", "opentodo", "webdav", "storage", "gotify", "ntfy"}), "gotify_configured": a.Env("GOTIFY_URL") != "", "ntfy_configured": a.Env("NTFY_URL") != "", "latest": safeObject(a.path("last-cycle.json"), []string{"started", "finished", "duration_seconds", "reason", "mode", "success", "tasks", "tracked", "created", "updated", "archived", "removed", "written", "conflicts", "warnings", "quarantined", "cursor", "archive_warning", "changes", "change_count", "level"})})
+	jsonReply(w, 200, map[string]any{"version": "0.3.0", "health_max_age": a.Env("HEALTH_MAX_AGE_SECONDS"), "profile": "default", "storage": a.Env("BRIDGE_STORAGE"), "health": health, "paused": exists(a.path("admin-paused.json")), "queued": safeObject(a.path("admin-request.json"), []string{"action", "requested_at"}), "running": safeObject(a.path("admin-running.json"), []string{"action", "started"}), "connections": safeObject(a.path("admin-test.json"), []string{"time", "opentodo", "webdav", "storage", "gotify", "ntfy"}), "gotify_configured": a.Env("GOTIFY_URL") != "", "ntfy_configured": a.Env("NTFY_URL") != "", "latest": safeObject(a.path("last-cycle.json"), []string{"started", "finished", "duration_seconds", "reason", "mode", "success", "tasks", "tracked", "created", "updated", "archived", "removed", "written", "conflicts", "warnings", "quarantined", "cursor", "archive_warning", "directions", "changes", "change_count", "level"})})
 }
 
 // Only known date-named files are read; latest first, with bounded output.

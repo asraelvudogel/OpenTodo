@@ -198,7 +198,7 @@ func (e *engine) matchNotes() {
 			}
 			n.skip = true
 			continue
-		case e.app.Get("task", id) == nil && e.base.Get("task", id) == nil && !(e.o.TaskNotesArchive && archivePath(p) && e.st.TaskNotes.Notes[id] != ""):
+		case e.app.Get("task", id) == nil && e.base.Get("task", id) == nil && !e.st.TaskNotes.PendingPurges[id] && !(e.o.TaskNotesArchive && archivePath(p) && e.st.TaskNotes.Notes[id] != ""):
 			if ns.changed[p] {
 				e.rep.warn("%s: the task id %s is not in the account; the note is left as it is", e.notePath(p), id)
 			}
@@ -252,6 +252,10 @@ func (e *engine) mergeNotes(m *mergeRun) error {
 			continue
 		}
 		id := ns.taskOf[p]
+		if e.bridgePurges[id] != "" {
+			tn.Notes[id] = p
+			continue
+		}
 		if e.o.TaskNotesArchive {
 			handled, err := e.mergeArchiveNote(p, n, id)
 			if err != nil {
@@ -324,7 +328,7 @@ func (e *engine) deletedNotes(m *mergeRun) {
 	}
 	for _, id := range sortedKeys(tn.Notes) {
 		p := tn.Notes[id]
-		if _, held := e.o.TaskNotesHolds[id]; held || found[id] || e.o.TaskNotesArchive && tn.ArchiveOrigins[id] != "" {
+		if _, held := e.o.TaskNotesHolds[id]; held || e.bridgePurges[id] != "" || found[id] || e.o.TaskNotesArchive && tn.ArchiveOrigins[id] != "" {
 			continue
 		}
 		title := m.av.text("task", id, "title")

@@ -108,9 +108,14 @@ notification_update() {
     *) gt_title="TaskNotes Bridge: $gt_incident"; gt_message="Bridge incident: $gt_incident (mode: $mode, consecutive failures: $failures, conflicts: $conflicts). See bridge logs and health.json.";;
   esac
   gt_sent=true
-  if [ "$report_ok" = true ] && [ "$gt_incident" != ok ] && truthy "$notify_titles"; then
-    gt_message="$gt_message
-$(event_message true false false)"
+  if [ "$report_ok" = true ] && [ "$gt_incident" != ok ]; then
+    gt_inc_titles=false gt_inc_deleted=false
+    truthy "$notify_titles" && gt_inc_titles=true
+    if enabled_level INFO "$notify_level" && [ "$mode" = sync ]; then gt_inc_deleted=true; fi
+    if [ "$gt_inc_titles" = true ] || [ "$gt_inc_deleted" = true ]; then
+      gt_message="$gt_message
+$(event_message "$gt_inc_titles" false false "$gt_inc_deleted")"
+    fi
   fi
   if notification_send "$gt_title" "$gt_message" "$gt_priority"; then
     if [ "$gt_incident" = ok ]; then gt_active=; else gt_active=$gt_incident; fi
@@ -138,11 +143,12 @@ notification_cycle_summary() {
   fi
   enabled_level "$severity" "$notify_level" || return 0
   if [ "$severity" = DEBUG ]; then truthy "$notify_unchanged" || return 0; fi
-  gt_titles=false gt_fields=false gt_trace=false
+  gt_titles=false gt_fields=false gt_trace=false gt_delete_titles=false
+  if enabled_level INFO "$notify_level" && [ "$mode" = sync ]; then gt_delete_titles=true; fi
   truthy "$notify_titles" && gt_titles=true
   if enabled_level DEBUG "$notify_level" && truthy "$notify_fields"; then gt_fields=true; fi
   [ "$notify_level" != TRACE ] || gt_trace=true
   gt_pr=2
   case "$severity" in WARNING) gt_pr=5;; DEBUG|TRACE) gt_pr=0;; esac
-  notification_send "TaskNotes Bridge: $severity ($mode)" "$(event_message "$gt_titles" "$gt_fields" "$gt_trace")" "$gt_pr" || return 1
+  notification_send "TaskNotes Bridge: $severity ($mode)" "$(event_message "$gt_titles" "$gt_fields" "$gt_trace" "$gt_delete_titles")" "$gt_pr" || return 1
 }
