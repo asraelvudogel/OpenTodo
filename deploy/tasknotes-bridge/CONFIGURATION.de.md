@@ -1,4 +1,4 @@
-# Konfigurationsreferenz · 0.3.0
+# Konfigurationsreferenz · 0.3.1
 
 [Quick Start](README.de.md) · [English](CONFIGURATION.md)
 
@@ -27,7 +27,7 @@ Die alten Namen (letzte Spalte) werden weiterhin akzeptiert. Nichtleere neue Nam
 
 | Variable | Standard | Beschreibung | Alter Name |
 |---|---|---|---|
-| `BRIDGE_IMAGE` | `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.3.0` | Bridge-Image-Tag (nur Compose); alternativ latest oder 0.3. | — |
+| `BRIDGE_IMAGE` | `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.3.1` | Bridge-Image-Tag (nur Compose); alternativ latest oder 0.3. | — |
 | `BRIDGE_REPLICAS` | `0` | 0 = gestoppt, 1 = aktiv; niemals mehr als 1 (nur Compose). | — |
 | `BRIDGE_PUID` | `1000` | Numerische Benutzer-ID ohne Root-Rechte; benötigt Speicherzugriff. | `PUID` |
 | `BRIDGE_PGID` | `1000` | Numerische Gruppen-ID ohne Root-Rechte; benötigt Speicherzugriff. | `PGID` |

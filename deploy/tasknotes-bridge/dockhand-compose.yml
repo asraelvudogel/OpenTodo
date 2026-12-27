@@ -19,7 +19,7 @@ services:
       timeout: 5s
       retries: 3
   tasknotes-bridge:
-    image: ${BRIDGE_IMAGE:-ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.3.0}
+    image: ${BRIDGE_IMAGE:-ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.3.1}
     deploy:
       replicas: ${BRIDGE_REPLICAS:-0}
     restart: unless-stopped

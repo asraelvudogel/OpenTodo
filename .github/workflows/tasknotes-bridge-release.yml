@@ -79,7 +79,7 @@ jobs:
         run: sh deploy/tasknotes-bridge/test-permissions.sh bridge-ci
   publish:
     needs: test
-    if: github.repository == 'asraelvudogel/OpenTodo' && github.ref == 'refs/heads/tasknotes-webdav' && github.event_name != 'pull_request'
+    if: github.repository == 'asraelvudogel/OpenTodo' && github.ref == 'refs/heads/tasknotes-webdav' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: write

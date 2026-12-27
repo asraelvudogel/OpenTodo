@@ -7,7 +7,7 @@ COPY cmd/ot/ cmd/ot/
 COPY cmd/bridge-admin/ cmd/bridge-admin/
 COPY internal/ internal/
 COPY skills/ skills/
-ARG BRIDGE_VERSION=0.3.0
+ARG BRIDGE_VERSION=0.3.1
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=tasknotes-bridge-v${BRIDGE_VERSION}" -o /ot ./cmd/ot
 
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /bridge-admin ./cmd/bridge-admin

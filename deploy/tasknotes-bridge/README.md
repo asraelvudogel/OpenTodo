@@ -1,6 +1,6 @@
 # OpenTodo TaskNotes Bridge
 
-[Deutsch](README.de.md) · **Public beta 0.3.0** · AGPL-3.0
+[Deutsch](README.de.md) · **Public beta 0.3.1** · AGPL-3.0
 
 A separate Docker container for bidirectional synchronization of individual [TaskNotes](https://tasknotes.dev/) Markdown tasks in an Obsidian vault with [OpenTodo](https://github.com/OpenTodoApp/OpenTodo). The OpenTodo server and apps do not need modifications.
 
@@ -125,6 +125,8 @@ Unsupported custom fields, unknown YAML, binary attachments and complex referenc
 - **Recovery:** preserve `/data/bridge/pending.json` and associated progress/state; fix the conflict, access or storage problem before retrying. Do not reset the state to silence a warning.
 
 ## Release notes
+
+- **0.3.1:** Dedicated project documentation and explicit separation from upstream OpenTodo.
 
 - **0.3.0:** directional sync reports, permanent deletion in both directions, optional deletion protection, German configuration reference and floating release tags.
 - **0.2.2:** local vault backend, canonical environment names with backwards compatibility, generic Compose examples, shorter documentation.

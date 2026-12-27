@@ -1,4 +1,4 @@
-# Environment reference · 0.3.0
+# Environment reference · 0.3.1
 
 [Quick start](README.md) · [Deutsch](CONFIGURATION.de.md)
 
@@ -27,7 +27,7 @@ Legacy names (last column) are accepted for 0.3.x; a non-empty new name takes pr
 
 | Variable | Default | Description | Legacy alias |
 |---|---|---|---|
-| `BRIDGE_IMAGE` | `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.3.0` | Bridge image tag (Compose only). | — |
+| `BRIDGE_IMAGE` | `ghcr.io/asraelvudogel/opentodo-tasknotes-bridge:0.3.1` | Bridge image tag (Compose only). | — |
 | `BRIDGE_REPLICAS` | `0` | 0 = stopped, 1 = enabled; never use >1 (Compose only). | — |
 | `BRIDGE_PUID` | `1000` | Non-root runtime numeric UID; must have storage access. | `PUID` |
 | `BRIDGE_PGID` | `1000` | Non-root runtime numeric GID; must have storage access. | `PGID` |

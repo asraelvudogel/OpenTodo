@@ -1,8 +1,8 @@
 # OpenTodo TaskNotes Bridge
 
-[English](README.md) · **Public Beta 0.3.0** · AGPL-3.0
+[English](README.md) · **Public Beta 0.3.1** · AGPL-3.0
 
-Ein separater Docker-Container synchronisiert einzelne Markdown-Aufgaben des [TaskNotes-Plugins](https://tasknotes.dev/) im Obsidian-Vault bidirektional mit OpenTodo. Server und Apps bleiben unverändert.
+Ein separater Docker-Container synchronisiert einzelne Markdown-Aufgaben des [TaskNotes-Plugins](https://tasknotes.dev/) im Obsidian-Vault bidirektional mit [OpenTodo](https://github.com/OpenTodoApp/OpenTodo). Server und Apps bleiben unverändert.
 
 - Lokaler Festplattenordner oder HTTPS-WebDAV
 - Aufgaben, Status, Termine, Labels, Projekte und unterstützte Beziehungen
@@ -99,6 +99,8 @@ Der Bridge-State ist separat vom Vault und enthält u.a. IDs, Journale und Verla
 Ausführlichere Angaben zu unterstützten Eigenschaften und Wiederherstellung: [englische README](README.md).
 
 ## Release-Historie
+
+- **0.3.1:** Eigenständige Projektdokumentation und klare Abgrenzung zum OpenTodo-Originalprojekt.
 
 - **0.3.0:** Richtungsstatistiken, endgültige Löschung in beide Richtungen, optionaler Löschschutz, deutsche ENV-Referenz und Docker-Tags `0.3` / `latest`.
 - **0.2.2:** lokaler Vault, übersichtliche ENV-Namen, generische Compose- und Dokumentationsstruktur.
